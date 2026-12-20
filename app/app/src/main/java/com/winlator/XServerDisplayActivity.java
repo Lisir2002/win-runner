@@ -136,6 +136,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private String dxwrapper = Container.DEFAULT_DXWRAPPER;
     private ScreenInfo screenInfo = new ScreenInfo("1920x1080");
     private final Rect workArea = new Rect();
+    private final Rect canvasBounds = new Rect();
     private int safeBottomInset = 0;
     private int derivedDpi = 96;
     private String screenTier = DisplayConfig.DEFAULT_TIER;
@@ -170,6 +171,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         AppUtils.keepScreenOn(this);
         setContentView(R.layout.xserver_display_activity);
         computeWorkArea(workArea);
+        computeCanvasBounds(canvasBounds);
         ForegroundService.startSession(this);
 
         final PreloaderDialog preloaderDialog = new PreloaderDialog(this);
@@ -227,7 +229,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             String graphicsDriverConfig = container.getGraphicsDriverConfig();
             audioDriverConfig = new KeyValueSet(container.getAudioDriverConfig());
             screenTier = DisplayConfig.normalizeTier(container.getScreenSize());
-            screenInfo = DisplayConfig.deriveScreenInfo(workArea.width(), workArea.height(), screenTier);
+            screenInfo = DisplayConfig.deriveScreenInfo(canvasBounds.width(), canvasBounds.height(), screenTier);
 
             if (shortcut != null) {
                 graphicsDriver = shortcut.getExtra("graphicsDriver", container.getGraphicsDriver());
@@ -238,7 +240,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 graphicsDriverConfig = shortcut.getExtra("graphicsDriverConfig", container.getGraphicsDriverConfig());
                 audioDriverConfig = new KeyValueSet(shortcut.getExtra("audioDriverConfig", container.getAudioDriverConfig()));
                 screenTier = DisplayConfig.normalizeTier(shortcut.getExtra("screenSize", container.getScreenSize()));
-                screenInfo = DisplayConfig.deriveScreenInfo(workArea.width(), workArea.height(), screenTier);
+                screenInfo = DisplayConfig.deriveScreenInfo(canvasBounds.width(), canvasBounds.height(), screenTier);
 
                 String dinputMapperType = shortcut.getExtra("dinputMapperType");
                 if (!dinputMapperType.isEmpty()) winHandler.gamepadHandler.setDInputMapperType(Byte.parseByte(dinputMapperType));
@@ -423,19 +425,22 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         getWindow().getDecorView().post(this::handleGeometryChange);
     }
 
-    /** 屏幕旋转、分屏或折叠屏变化后的工作区重算与会话重建决策。 */
+    /** 屏幕旋转、分屏或折叠屏变化后的画布边界重算与会话重建决策。 */
     private void handleGeometryChange() {
         Rect newArea = new Rect();
         computeWorkArea(newArea);
-        if (newArea.equals(workArea)) return;
-        String newScreen = DisplayConfig.deriveScreenInfo(newArea.width(), newArea.height(), screenTier).toString();
-        int newDerived = DisplayConfig.deriveDpi(newArea.width(), newArea.height(), getResources().getDisplayMetrics().density);
+        Rect newCanvas = new Rect();
+        computeCanvasBounds(newCanvas);
+        if (newCanvas.equals(canvasBounds) && newArea.equals(workArea)) return;
+        String newScreen = DisplayConfig.deriveScreenInfo(newCanvas.width(), newCanvas.height(), screenTier).toString();
+        int newDerived = DisplayConfig.deriveDpi(newCanvas.width(), newCanvas.height(), getResources().getDisplayMetrics().density);
         String override = container.getExtra("logPixels", "");
         int currentDpi = DisplayConfig.resolveDpi(derivedDpi, override);
         int nextDpi = DisplayConfig.resolveDpi(newDerived, override);
         boolean needRebuild = !newScreen.equals(screenInfo.toString()) || nextDpi != currentDpi;
         if (!needRebuild) {
             workArea.set(newArea);
+            canvasBounds.set(newCanvas);
             applyWorkArea();
             return;
         }
@@ -451,8 +456,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 .setPositiveButton(R.string.session_rebuild_now, (dialog, which) -> rebuildSession())
                 .setNegativeButton(R.string.session_rebuild_later, (dialog, which) -> {
                     sessionRebuildPending = false;
-                    // 用户暂不重启时按新工作区做等比过渡映射，虚拟分辨率保持不变。
+                    // 用户暂不重启时按新画布做等比过渡映射，虚拟分辨率保持不变。
                     workArea.set(newArea);
+                    canvasBounds.set(newCanvas);
                     applyWorkArea();
                 })
                 .setOnCancelListener(dialog -> sessionRebuildPending = false)
@@ -469,9 +475,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     private void applyWorkArea() {
         if (edgeControlBar != null) edgeControlBar.setWorkArea(workArea.left, workArea.top, workArea.width(), workArea.height());
-        if (xServerView != null && xServerView.getRenderer() != null) {
-            xServerView.getRenderer().setWorkArea(workArea.left, workArea.top, workArea.width(), workArea.height());
-        }
     }
 
     private void computeWorkArea(Rect out) {
@@ -490,6 +493,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         getWindowManager().getDefaultDisplay().getRealMetrics(displayMetrics);
         safeBottomInset = 0;
         out.set(0, 0, displayMetrics.widthPixels, displayMetrics.heightPixels);
+    }
+
+    /** 画布使用整个窗口边界；系统栏与刘海已隐藏，画布不再为其预留留边。 */
+    private void computeCanvasBounds(Rect out) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            out.set(getWindowManager().getCurrentWindowMetrics().getBounds());
+            if (out.width() < 2 || out.height() < 2) out.set(0, 0, AppUtils.getScreenWidth(), AppUtils.getScreenHeight());
+            return;
+        }
+        out.set(0, 0, AppUtils.getScreenWidth(), AppUtils.getScreenHeight());
     }
 
     @Override
@@ -606,7 +619,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             containerDataChanged = true;
         }
 
-        derivedDpi = DisplayConfig.deriveDpi(workArea.width(), workArea.height(), getResources().getDisplayMetrics().density);
+        derivedDpi = DisplayConfig.deriveDpi(canvasBounds.width(), canvasBounds.height(), getResources().getDisplayMetrics().density);
         if (!String.valueOf(derivedDpi).equals(container.getExtra("derivedDpi"))) {
             container.putExtra("derivedDpi", String.valueOf(derivedDpi));
             containerDataChanged = true;
@@ -783,7 +796,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         if (MainActivity.DEBUG_MODE) rootView.addView(AppUtils.createDebugMsgTextView(this));
 
-        renderer.setWorkArea(workArea.left, workArea.top, workArea.width(), workArea.height());
         edgeControlBar = new EdgeControlBar(this, createEdgeBarListener());
         edgeControlBar.setWorkArea(workArea.left, workArea.top, workArea.width(), workArea.height());
         edgeControlBar.setLocked(preferences.getBoolean("edge_bar_locked", false));
@@ -896,9 +908,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         int[] labels = {R.string.screen_tier_power_saver, R.string.screen_tier_balanced, R.string.screen_tier_high, R.string.screen_tier_native};
         for (int i = 0; i < tiers.length; i++) tiers[i] = getString(labels[i]);
         int checked = DisplayConfig.indexOfTier(screenTier);
-        int derived = DisplayConfig.deriveDpi(workArea.width(), workArea.height(), getResources().getDisplayMetrics().density);
+        int derived = DisplayConfig.deriveDpi(canvasBounds.width(), canvasBounds.height(), getResources().getDisplayMetrics().density);
         int effective = DisplayConfig.resolveDpi(derived, container.getExtra("logPixels", ""));
-        String summary = getString(R.string.display_config_summary, workArea.width(), workArea.height(),
+        String summary = getString(R.string.display_config_summary, canvasBounds.width(), canvasBounds.height(),
                 screenInfo.toString(), effective, DisplayConfig.scalePercent(effective));
         new AlertDialog.Builder(this)
                 .setTitle(R.string.display_config_title)

@@ -66,10 +66,6 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private int cursorBackColor = 0xffffff;
     private int cursorForeColor = 0x000000;
     private float magnifierZoom = 1.0f;
-    private volatile int workAreaX = 0;
-    private volatile int workAreaY = 0;
-    private volatile int workAreaWidth = 0;
-    private volatile int workAreaHeight = 0;
     private volatile int imeInsetBottom = 0;
     protected short surfaceWidth;
     protected short surfaceHeight;
@@ -118,22 +114,6 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         viewportNeedsUpdate = true;
     }
 
-    /** 设置 Wine 桌面可用的工作区（视图坐标，左上角为原点）。 */
-    public void setWorkArea(int left, int top, int width, int height) {
-        if (width <= 0 || height <= 0) return;
-        workAreaX = left;
-        workAreaY = top;
-        workAreaWidth = width;
-        workAreaHeight = height;
-        xServerView.queueEvent(() -> {
-            int w = surfaceWidth > 0 ? surfaceWidth : xServerView.getWidth();
-            int h = surfaceHeight > 0 ? surfaceHeight : xServerView.getHeight();
-            updateViewTransformation(w, h);
-            viewportNeedsUpdate = true;
-        });
-        xServerView.requestRender();
-    }
-
     /** 软键盘占用的底部高度：视口等比缩小到键盘上方，不改变虚拟分辨率。 */
     public void setImeInset(int bottomPx) {
         int value = Math.max(0, bottomPx);
@@ -150,21 +130,11 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     private void updateViewTransformation(int width, int height) {
         if (width <= 0 || height <= 0) return;
-        int usableLeft, usableTop, usableWidth, usableHeight;
-        if (fullscreen || workAreaWidth <= 0 || workAreaHeight <= 0) {
-            usableLeft = 0;
-            usableTop = 0;
-            usableWidth = width;
-            usableHeight = height;
-        }
-        else {
-            usableLeft = workAreaX;
-            usableTop = workAreaY;
-            usableWidth = workAreaWidth;
-            usableHeight = Math.max(1, workAreaHeight - imeInsetBottom);
-        }
-        viewTransformation.originX = usableLeft;
-        viewTransformation.originY = usableTop;
+        // 画布铺满整个视图表面；系统栏与刘海由悬浮功能行自行避让，不再给画布预留黑色留边。
+        int usableWidth = width;
+        int usableHeight = Math.max(1, height - imeInsetBottom);
+        viewTransformation.originX = 0;
+        viewTransformation.originY = 0;
         viewTransformation.update(usableWidth, usableHeight, xServer.screenInfo.width, xServer.screenInfo.height);
     }
 

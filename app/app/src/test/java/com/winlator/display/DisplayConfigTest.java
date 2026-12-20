@@ -59,9 +59,11 @@ public class DisplayConfigTest {
 
     @Test
     public void dpiDerivationUsesDensitySteps() {
-        assertEquals(96, DisplayConfig.deriveDpi(2400, 1010, 3.0f));
+        assertEquals(96, DisplayConfig.deriveDpi(2400, 1010, 1.0f));
+        assertEquals(120, DisplayConfig.deriveDpi(1920, 1080, 1.5f));
         assertEquals(144, DisplayConfig.deriveDpi(2560, 1600, 2.0f));
-        assertEquals(96, DisplayConfig.deriveDpi(1920, 1080, 2.625f));
+        assertEquals(168, DisplayConfig.deriveDpi(2400, 1010, 3.0f));
+        assertEquals(168, DisplayConfig.deriveDpi(1920, 1080, 2.625f));
         assertEquals(144, DisplayConfig.deriveDpi(2880, 1280, 2.0f));
         assertEquals(100, DisplayConfig.scalePercent(96));
         assertEquals(150, DisplayConfig.scalePercent(144));

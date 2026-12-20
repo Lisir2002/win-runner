@@ -3,7 +3,7 @@ package com.winlator.display;
 import com.winlator.xserver.ScreenInfo;
 
 /**
- * 显示配置派生规则：由当前窗口工作区（整屏可用区减去系统栏与刘海安全区）
+ * 显示配置派生规则：由当前画布边界（整个窗口可用范围）
  * 推导虚拟桌面分辨率与 DPI 缩放档。
  * 纯计算逻辑，便于单元测试覆盖。
  */
@@ -17,7 +17,6 @@ public final class DisplayConfig {
     public static final String[] TIERS = {TIER_POWER_SAVER, TIER_BALANCED, TIER_HIGH, TIER_NATIVE};
 
     public static final int BASE_DPI = 96;
-    public static final float BASE_WIDTH_DP = 720f;
 
     private DisplayConfig() {}
 
@@ -68,8 +67,8 @@ public final class DisplayConfig {
     }
 
     /**
-     * 按工作区比例派生虚拟分辨率：
-     * 比例严格取工作区比例，长边按档位封顶，宽高取偶数并做下限保护。
+     * 按画布边界比例派生虚拟分辨率：
+     * 比例严格取画布比例，长边按档位封顶，宽高取偶数并做下限保护。
      */
     public static ScreenInfo deriveScreenInfo(int workWidth, int workHeight, String tier) {
         int safeWidth = Math.max(1, workWidth);
@@ -100,16 +99,19 @@ public final class DisplayConfig {
         return new ScreenInfo(width, height);
     }
 
-    /** 由工作区像素与屏幕密度推导 DPI（96 对应 100% 缩放）。 */
+    /**
+     * 由画布像素与屏幕密度推导 DPI（96 对应 100% 缩放）。
+     * 密度分档对齐 Windows 标准缩放：96/120/144/168 对应 100%/125%/150%/175%。
+     */
     public static int deriveDpi(int workWidthPx, int workHeightPx, float density) {
         if (density <= 0f) density = 1f;
-        float longEdgeDp = Math.max(workWidthPx, workHeightPx) / density;
-        float rawScale = longEdgeDp / BASE_WIDTH_DP;
-        float scale;
-        if (rawScale < 1.125f) scale = 1.0f;
-        else if (rawScale < 1.375f) scale = 1.25f;
-        else scale = 1.5f;
-        return Math.round(BASE_DPI * scale);
+        int scale;
+        if (density <= 1.35f) scale = 100;
+        else if (density <= 1.85f) scale = 125;
+        else if (density <= 2.35f) scale = 150;
+        else scale = 175;
+        int dpi = Math.round(BASE_DPI * scale / 100f);
+        return Math.max(BASE_DPI, Math.min(192, dpi));
     }
 
     /** 手动覆盖值有效时优先使用，否则使用派生值。 */
