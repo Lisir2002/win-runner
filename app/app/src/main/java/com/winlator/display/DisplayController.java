@@ -1,13 +1,23 @@
 package com.winlator.display;
 
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
+import android.widget.AutoCompleteTextView;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.Toast;
 
 import androidx.core.view.GravityCompat;
@@ -17,7 +27,6 @@ import com.google.android.material.navigation.NavigationView;
 import com.winlator.R;
 import com.winlator.XServerDisplayActivity;
 import com.winlator.container.Container;
-import com.winlator.contentdialog.ContentDialog;
 import com.winlator.core.AppUtils;
 import com.winlator.core.UnitUtils;
 import com.winlator.renderer.GLRenderer;
@@ -74,6 +83,8 @@ public class DisplayController implements AppTaskManager.Listener {
     private boolean savedCursorVisible = true;
     private WindowSlot currentSlot;
     private final RectF contentBounds = new RectF();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private int windowTransitionToken;
     private boolean released = false;
 
     public DisplayController(XServerDisplayActivity activity, FrameLayout rootView, XServer xServer,
@@ -117,6 +128,10 @@ public class DisplayController implements AppTaskManager.Listener {
 
     public XServerDisplayActivity getActivity() {
         return activity;
+    }
+
+    public void setWallpaperBitmap(android.graphics.Bitmap wallpaper) {
+        renderer.setWallpaperBitmap(wallpaper);
     }
 
     public XServer getXServer() {
@@ -164,11 +179,23 @@ public class DisplayController implements AppTaskManager.Listener {
         return task != null && !task.nativeTask && task.minimized;
     }
 
+    public DesktopWindowState getDesktopWindowState() {
+        if (mode != DisplayMode.DESKTOP || desktopActiveTaskId == null) return DesktopWindowState.DESKTOP;
+        AppTask active = taskManager.getTask(desktopActiveTaskId);
+        return active != null && active.minimized ? DesktopWindowState.MINIMIZED : DesktopWindowState.ACTIVE;
+    }
+
     public RectF getContentBounds() {
         int width = rootView.getWidth() > 0 ? rootView.getWidth() : AppUtils.getScreenWidth();
         int height = rootView.getHeight() > 0 ? rootView.getHeight() : AppUtils.getScreenHeight();
-        int topBar = (int)UnitUtils.dpToPx(TaskHost.TOP_BAR_DP);
-        contentBounds.set(0, 0, Math.max(1, width), Math.max(1, height - topBar));
+        if (mode == DisplayMode.DESKTOP && !desktopShellSuppressed) {
+            int taskbar = (int)UnitUtils.dpToPx(DesktopShellView.TASKBAR_HEIGHT_DP);
+            contentBounds.set(0, 0, Math.max(1, width), Math.max(1, height - taskbar));
+        }
+        else {
+            int topBar = (int)UnitUtils.dpToPx(TaskHost.TOP_BAR_DP);
+            contentBounds.set(0, 0, Math.max(1, width), Math.max(1, height - topBar));
+        }
         return new RectF(contentBounds);
     }
 
@@ -278,13 +305,40 @@ public class DisplayController implements AppTaskManager.Listener {
             }
         }
         task.minimized = false;
+        cancelWindowExitAnimation();
         taskManager.bringTaskToFront(task);
         desktopShell.setStartMenuVisible(false);
         desktopShell.setIconsVisible(false);
         desktopShell.setDesktopActive(true);
         updateDesktopHiddenWindows();
         desktopShell.updateTaskbar();
+        playWindowEnterAnimation();
         xServerView.requestRender();
+    }
+
+    private void playWindowEnterAnimation() {
+        if (mode != DisplayMode.DESKTOP || desktopShellSuppressed) return;
+        ShellAnimations.reset(xServerView);
+        ShellAnimations.enter(xServerView);
+    }
+
+    private void cancelWindowExitAnimation() {
+        windowTransitionToken++;
+        ShellAnimations.reset(xServerView);
+    }
+
+    private void playWindowExitAnimation(Runnable afterVisual) {
+        if (mode != DisplayMode.DESKTOP || desktopShellSuppressed) {
+            if (afterVisual != null) afterVisual.run();
+            return;
+        }
+        final int token = ++windowTransitionToken;
+        ShellAnimations.minimize(xServerView);
+        mainHandler.postDelayed(() -> {
+            if (token != windowTransitionToken) return;
+            ShellAnimations.reset(xServerView);
+            if (afterVisual != null) afterVisual.run();
+        }, ShellAnimations.EXIT_MS);
     }
 
     private void updateDesktopHiddenWindows() {
@@ -311,6 +365,13 @@ public class DisplayController implements AppTaskManager.Listener {
                 ? (int)UnitUtils.dpToPx(DesktopShellView.TASKBAR_HEIGHT_DP) : 0;
         renderer.setContentBottomInset(inset);
         touchpadView.setContentBottomInset(inset);
+    }
+
+    private void updateDesktopShellPresentation() {
+        boolean desktopShellVisible = mode == DisplayMode.DESKTOP && !desktopShellSuppressed;
+        desktopShell.setWallpaperVisible(desktopShellVisible);
+        renderer.setTransparentBackground(desktopShellVisible);
+        renderer.setDesktopBackgroundEnabled(false);
     }
 
     public void openTask(AppTask task) {
@@ -428,7 +489,7 @@ public class DisplayController implements AppTaskManager.Listener {
 
         if (mode == DisplayMode.DESKTOP) {
             restoreInputState();
-            renderer.setDesktopBackgroundEnabled(!desktopShellSuppressed);
+            updateDesktopShellPresentation();
             if (!desktopShellSuppressed) desktopShell.setVisibility(View.VISIBLE);
             desktopShell.setIconsVisible(desktopActiveTaskId == null);
             desktopShell.setDesktopActive(desktopActiveTaskId != null);
@@ -453,10 +514,15 @@ public class DisplayController implements AppTaskManager.Listener {
         for (AppTask task : taskManager.getRunningTasks()) {
             if (!task.nativeTask) task.minimized = true;
         }
-        if (winHandler != null) winHandler.showDesktop();
         desktopShell.setStartMenuVisible(false);
         desktopShell.setIconsVisible(!desktopShellSuppressed);
-        updateDesktopHiddenWindows();
+        desktopShell.setDesktopActive(false);
+        desktopShell.updateTaskbar();
+        playWindowExitAnimation(() -> {
+            if (winHandler != null) winHandler.showDesktop();
+            updateDesktopHiddenWindows();
+            xServerView.requestRender();
+        });
         desktopShell.refresh();
         xServerView.requestRender();
     }
@@ -469,16 +535,20 @@ public class DisplayController implements AppTaskManager.Listener {
         }
         task.minimized = true;
         if (task.taskId.equals(desktopActiveTaskId)) desktopActiveTaskId = null;
-        if (winHandler != null && !task.nativeTask) {
-            for (int id : task.getWindowIds()) {
-                Window window = windowById(id);
-                if (window != null) winHandler.showWindow(window.getHandle(), WinEnums.SW_MINIMIZE);
-            }
-        }
         desktopShell.setStartMenuVisible(false);
         desktopShell.setIconsVisible(desktopActiveTaskId == null);
-        updateDesktopHiddenWindows();
+        desktopShell.setDesktopActive(false);
         desktopShell.updateTaskbar();
+        playWindowExitAnimation(() -> {
+            if (winHandler != null && !task.nativeTask) {
+                for (int id : task.getWindowIds()) {
+                    Window window = windowById(id);
+                    if (window != null) winHandler.showWindow(window.getHandle(), WinEnums.SW_MINIMIZE);
+                }
+            }
+            updateDesktopHiddenWindows();
+            xServerView.requestRender();
+        });
         xServerView.requestRender();
     }
 
@@ -491,9 +561,13 @@ public class DisplayController implements AppTaskManager.Listener {
     public void stopTask(AppTask task) {
         if (task == null) return;
         if (task.taskId.equals(openTaskId)) closeTaskInternal(false);
-        if (task.taskId.equals(desktopActiveTaskId)) desktopActiveTaskId = null;
+        if (task.taskId.equals(desktopActiveTaskId)) {
+            desktopActiveTaskId = null;
+            cancelWindowExitAnimation();
+        }
         taskManager.stopTask(task);
         desktopShell.setIconsVisible(desktopActiveTaskId == null);
+        desktopShell.setDesktopActive(desktopActiveTaskId != null);
         updateDesktopHiddenWindows();
         desktopShell.updateTaskbar();
         refreshLaunchers(false);
@@ -538,6 +612,7 @@ public class DisplayController implements AppTaskManager.Listener {
 
     private void applyModeVisuals() {
         applyWorkspaceInset();
+        updateDesktopShellPresentation();
         if (mode == DisplayMode.DESKTOP) {
             boolean hadSavedInputState = inputStateSaved;
             restoreInputState();
@@ -548,7 +623,6 @@ public class DisplayController implements AppTaskManager.Listener {
             desktopShell.refresh();
             if (openTaskId == null) {
                 renderer.clearTaskFocus();
-                renderer.setDesktopBackgroundEnabled(!desktopShellSuppressed);
                 updateDesktopHiddenWindows();
                 if (!hadSavedInputState) {
                     renderer.setCursorVisible(true);
@@ -609,7 +683,73 @@ public class DisplayController implements AppTaskManager.Listener {
     }
 
     public void promptRunProgram() {
-        ContentDialog.prompt(activity, R.string.run_program, "", command -> launchCommand(command));
+        LinearLayout container = new LinearLayout(activity);
+        container.setOrientation(LinearLayout.VERTICAL);
+        int padding = (int) ShellTokens.dp(ShellTokens.SPACE_16);
+        container.setPadding(padding, padding, padding, 0);
+
+        AutoCompleteTextView input = new AutoCompleteTextView(activity);
+        input.setHint(R.string.run_command_hint);
+        input.setSingleLine(true);
+        input.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_dropdown_item_1line, getRunHistory()));
+        container.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        AlertDialog dialog = new AlertDialog.Builder(activity)
+                .setTitle(R.string.run_program)
+                .setView(container)
+                .setPositiveButton(android.R.string.ok, (d, which) -> executeRunCommand(input.getText().toString()))
+                .setNegativeButton(android.R.string.cancel, null)
+                .create();
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            executeRunCommand(input.getText().toString());
+            dialog.dismiss();
+            return true;
+        });
+        dialog.show();
+        input.requestFocus();
+    }
+
+    private ArrayList<String> getRunHistory() {
+        SharedPreferences preferences = activity.getSharedPreferences("shell_run_history", Context.MODE_PRIVATE);
+        String stored = preferences.getString("commands", "");
+        ArrayList<String> result = new ArrayList<>();
+        if (stored == null || stored.isEmpty()) return result;
+        for (String command : stored.split("\n")) {
+            String trimmed = command.trim();
+            if (!trimmed.isEmpty() && !result.contains(trimmed)) result.add(trimmed);
+            if (result.size() >= 12) break;
+        }
+        return result;
+    }
+
+    private void saveRunCommand(String command) {
+        ArrayList<String> history = getRunHistory();
+        history.remove(command);
+        history.add(0, command);
+        while (history.size() > 12) history.remove(history.size() - 1);
+        activity.getSharedPreferences("shell_run_history", Context.MODE_PRIVATE)
+                .edit()
+                .putString("commands", android.text.TextUtils.join("\n", history))
+                .apply();
+    }
+
+    private void executeRunCommand(String rawCommand) {
+        if (rawCommand == null) return;
+        String command = rawCommand.trim();
+        if (command.isEmpty()) return;
+        saveRunCommand(command);
+        String lower = command.toLowerCase(java.util.Locale.ROOT);
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            try {
+                activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(command)));
+            }
+            catch (Exception e) {
+                Toast.makeText(activity, R.string.run_url_failed, Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        launchCommand(command);
     }
 
     public void launchCommand(String command) {
@@ -663,6 +803,7 @@ public class DisplayController implements AppTaskManager.Listener {
             desktopShell.setDesktopActive(true);
             updateDesktopHiddenWindows();
             desktopShell.updateTaskbar();
+            playWindowEnterAnimation();
         }
         if (!tappedTask.nativeTask) requestTextInput(true);
     }
@@ -828,6 +969,8 @@ public class DisplayController implements AppTaskManager.Listener {
     public void release() {
         if (released) return;
         released = true;
+        windowTransitionToken++;
+        mainHandler.removeCallbacksAndMessages(null);
         if (openTaskId != null) closeTaskInternal(false);
         for (TaskHost host : hosts.values()) host.release();
         hosts.clear();

@@ -51,6 +51,8 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private final CursorMaterial cursorMaterial = new CursorMaterial();
     private final WindowMaterial windowMaterial = new WindowMaterial();
     private final BackgroundMaterial backgroundMaterial = new BackgroundMaterial();
+    private final ScreenMaterial wallpaperMaterial = new ScreenMaterial();
+    private Drawable wallpaperDrawable;
     public final ViewTransformation viewTransformation = new ViewTransformation();
     private final Drawable rootCursorDrawable;
     private final ArrayList<RenderableWindow> renderableWindows = new ArrayList<>();
@@ -65,6 +67,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private boolean screenOffsetYRelativeToCursor = false;
     private float magnifierZoom = 1.0f;
     private boolean desktopBackgroundEnabled = false;
+    private boolean transparentBackground = false;
     private boolean hiddenWindowIdsEnabled = false;
     private int[] hiddenWindowIds = new int[0];
     private int contentBottomInset = 0;
@@ -179,19 +182,20 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             return;
         }
 
-        if (viewportNeedsUpdate) {
-            if (fullscreen) {
-                GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight);
-            }
-            else {
-                int viewportY = contentBottomInset + viewTransformation.viewOffsetY;
-                GLES20.glViewport(viewTransformation.viewOffsetX, viewportY, viewTransformation.viewWidth, viewTransformation.viewHeight);
-            }
-            viewportNeedsUpdate = false;
+        if (transparentBackground) {
+            GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight);
+            GLES20.glClearColor(0f, 0f, 0f, 0f);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            renderWallpaper();
+            applyContentViewport();
         }
-
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-        if (desktopBackgroundEnabled) renderBackground();
+        else {
+            applyContentViewport();
+            GLES20.glClearColor(11.0f / 255.0f, 17.0f / 255.0f, 24.0f / 255.0f, 1.0f);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            if (desktopBackgroundEnabled) renderBackground();
+        }
+        viewportNeedsUpdate = false;
 
         float pointerX = 0;
         float pointerY = 0;
@@ -340,6 +344,62 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         if (desktopBackgroundEnabled == enabled) return;
         desktopBackgroundEnabled = enabled;
         xServerView.requestRender();
+    }
+
+    public void setTransparentBackground(boolean enabled) {
+        if (transparentBackground == enabled) return;
+        transparentBackground = enabled;
+        xServerView.queueEvent(() -> {
+            viewportNeedsUpdate = true;
+            GLES20.glClearColor(enabled ? 0f : 11.0f / 255.0f, enabled ? 0f : 17.0f / 255.0f,
+                    enabled ? 0f : 24.0f / 255.0f, enabled ? 0f : 1f);
+        });
+        xServerView.requestRender();
+    }
+
+    public void setWallpaperBitmap(Bitmap bitmap) {
+        if (bitmap == null) return;
+        xServerView.queueEvent(() -> {
+            wallpaperDrawable = Drawable.fromBitmap(bitmap);
+            viewportNeedsUpdate = true;
+        });
+        xServerView.requestRender();
+    }
+
+    private void renderWallpaper() {
+        if (wallpaperDrawable == null) {
+            renderBackground();
+            return;
+        }
+        synchronized (wallpaperDrawable.renderLock) {
+            Texture texture = wallpaperDrawable.getTexture();
+            if (texture == null) {
+                texture = new Texture(wallpaperDrawable);
+                wallpaperDrawable.setTexture(texture);
+            }
+            texture.updateFromDrawable();
+
+            wallpaperMaterial.use();
+            quadVertices.bind(wallpaperMaterial.programId);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture.getTextureId());
+            wallpaperMaterial.setUniformInt(wallpaperMaterial.uniforms.screenTexture, 0);
+            wallpaperMaterial.setUniformBool(wallpaperMaterial.uniforms.flipY, texture.isFlipY());
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, quadVertices.count());
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+            quadVertices.disable();
+        }
+    }
+
+    private void applyContentViewport() {
+        if (fullscreen) {
+            GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight);
+        }
+        else {
+            int viewportY = contentBottomInset + viewTransformation.viewOffsetY;
+            GLES20.glViewport(viewTransformation.viewOffsetX, viewportY,
+                    viewTransformation.viewWidth, viewTransformation.viewHeight);
+        }
     }
 
     private void renderCursorDrawable(Drawable drawable, int x, int y) {

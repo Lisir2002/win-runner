@@ -49,7 +49,7 @@ public class MobileLauncherView extends LinearLayout {
         super(controller.getActivity());
         this.controller = controller;
         setOrientation(VERTICAL);
-        setBackgroundColor(Color.parseColor("#14181c"));
+        setBackgroundColor(ShellTokens.BAR_SOLID);
         setClickable(true);
         setOnClickListener(v -> {});
         setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -59,7 +59,7 @@ public class MobileLauncherView extends LinearLayout {
         header.setOrientation(HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(pad, (int)UnitUtils.dpToPx(6), pad, (int)UnitUtils.dpToPx(6));
-        header.setBackgroundColor(Color.parseColor("#1b1e21"));
+        header.setBackgroundColor(ShellTokens.BAR_SOLID);
 
         TextView title = new TextView(controller.getActivity());
         title.setText(R.string.app_list_title);
@@ -70,11 +70,11 @@ public class MobileLauncherView extends LinearLayout {
 
         searchInput = new EditText(controller.getActivity());
         searchInput.setHint(R.string.search_apps_hint);
-        searchInput.setHintTextColor(0xFF9E9E9E);
-        searchInput.setTextColor(Color.WHITE);
+        searchInput.setHintTextColor(ShellTokens.TEXT_DISABLED);
+        searchInput.setTextColor(ShellTokens.TEXT_PRIMARY);
         searchInput.setTextSize(14);
         searchInput.setSingleLine(true);
-        searchInput.setBackgroundColor(Color.parseColor("#232a31"));
+        searchInput.setBackgroundColor(ShellTokens.INPUT_BG);
         searchInput.setPadding((int)UnitUtils.dpToPx(10), (int)UnitUtils.dpToPx(6), (int)UnitUtils.dpToPx(10), (int)UnitUtils.dpToPx(6));
         LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(0, (int)UnitUtils.dpToPx(36), 1.0f);
         searchParams.leftMargin = pad;
@@ -107,7 +107,7 @@ public class MobileLauncherView extends LinearLayout {
 
         HorizontalScrollView tabScroll = new HorizontalScrollView(controller.getActivity());
         tabScroll.setHorizontalScrollBarEnabled(false);
-        tabScroll.setBackgroundColor(Color.parseColor("#1b1e21"));
+        tabScroll.setBackgroundColor(ShellTokens.BAR_SOLID);
         tabRow = new LinearLayout(controller.getActivity());
         tabRow.setOrientation(HORIZONTAL);
         tabRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -171,9 +171,9 @@ public class MobileLauncherView extends LinearLayout {
         for (int i = 0; i < tabViews.size(); i++) {
             TextView tab = tabViews.get(i);
             boolean selected = categories[i] == currentCategory;
-            tab.setTextColor(selected ? 0xFF4FC3F7 : 0xFFB0BEC5);
+            tab.setTextColor(selected ? ShellTokens.INDICATOR : ShellTokens.TEXT_SECONDARY);
             tab.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            tab.setBackgroundColor(selected ? 0x332196F3 : Color.TRANSPARENT);
+            tab.setBackgroundColor(selected ? ShellTokens.ACTIVE : Color.TRANSPARENT);
         }
     }
 
@@ -268,7 +268,7 @@ public class MobileLauncherView extends LinearLayout {
         public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             if (viewType == 0) {
                 TextView section = new TextView(controller.getActivity());
-                section.setTextColor(0xFF90CAF9);
+                section.setTextColor(ShellTokens.TEXT_SECONDARY);
                 section.setTextSize(12);
                 section.setTypeface(Typeface.DEFAULT_BOLD);
                 section.setPadding((int)UnitUtils.dpToPx(6), (int)UnitUtils.dpToPx(12), (int)UnitUtils.dpToPx(6), (int)UnitUtils.dpToPx(6));
@@ -283,8 +283,8 @@ public class MobileLauncherView extends LinearLayout {
             card.setClickable(true);
             card.setBackgroundResource(R.drawable.app_icon_cell_background);
             GradientDrawable background = new GradientDrawable();
-            background.setColor(0xFF1E242B);
-            background.setCornerRadius(UnitUtils.dpToPx(12));
+            background.setColor(ShellTokens.CARD_BG);
+            background.setCornerRadius(ShellTokens.dp(ShellTokens.TILE_RADIUS_DP));
             card.setBackground(background);
 
             AppIconView icon = new AppIconView(controller.getActivity());

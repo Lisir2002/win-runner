@@ -50,10 +50,9 @@ import java.util.Locale;
  */
 @SuppressLint("ViewConstructor")
 public class DesktopShellView extends FrameLayout {
-    public static final int TASKBAR_HEIGHT_DP = 44;
+    public static final int TASKBAR_HEIGHT_DP = ShellTokens.BAR_HEIGHT_DP;
 
     private final DisplayController controller;
-    private final ImageView wallpaperView;
     private final GridLayout iconGrid;
     private final LinearLayout taskbar;
     private final LinearLayout tasksContainer;
@@ -66,6 +65,7 @@ public class DesktopShellView extends FrameLayout {
     private Bitmap sourceWallpaper;
     private Pointer.OnPointerMotionListener pointerListener;
     private boolean activeTaskVisible;
+    private boolean wallpaperVisible = true;
     private boolean touchActive;
     private boolean touchLongPressRight;
     private float touchStartX;
@@ -95,14 +95,6 @@ public class DesktopShellView extends FrameLayout {
         setClickable(false);
         setFocusable(false);
 
-        wallpaperView = new ImageView(controller.getActivity());
-        wallpaperView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        GradientDrawable wallpaper = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{
-                0xFF172B45, 0xFF102236, 0xFF0B141F
-        });
-        wallpaperView.setBackground(wallpaper);
-        wallpaperView.setOnTouchListener(this::handleDesktopTouch);
-        addView(wallpaperView, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setOnTouchListener(this::handleDesktopTouch);
 
         iconGrid = new GridLayout(controller.getActivity());
@@ -121,14 +113,14 @@ public class DesktopShellView extends FrameLayout {
         taskbar.setOrientation(LinearLayout.HORIZONTAL);
         taskbar.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable taskbarBackground = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{
-                0xEE1B222B, 0xD912171D
+                ShellTokens.BAR, 0xD912171D
         });
-        taskbarBackground.setCornerRadii(new float[]{UnitUtils.dpToPx(16), UnitUtils.dpToPx(16), 0, 0, 0, 0, 0, 0});
+        taskbarBackground.setCornerRadii(new float[]{ShellTokens.dp(ShellTokens.PANEL_RADIUS_DP), ShellTokens.dp(ShellTokens.PANEL_RADIUS_DP), 0, 0, 0, 0, 0, 0});
         taskbar.setBackground(taskbarBackground);
-        taskbar.setPadding((int)UnitUtils.dpToPx(4), 0, (int)UnitUtils.dpToPx(4), 0);
+        taskbar.setPadding((int)ShellTokens.dp(ShellTokens.SPACE_4), 0, (int)ShellTokens.dp(ShellTokens.SPACE_4), 0);
         taskbar.setClickable(true);
         taskbar.setOnClickListener(v -> {});
-        LayoutParams barParams = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int)UnitUtils.dpToPx(TASKBAR_HEIGHT_DP));
+        LayoutParams barParams = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int)ShellTokens.dp(TASKBAR_HEIGHT_DP));
         barParams.gravity = Gravity.BOTTOM;
         addView(taskbar, barParams);
 
@@ -151,15 +143,20 @@ public class DesktopShellView extends FrameLayout {
         LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f);
         taskbar.addView(taskScroll, scrollParams);
 
-        clockView = createBarButton("", 58, 0xFFB0BEC5);
+        clockView = createBarButton("", 58, ShellTokens.TEXT_SECONDARY);
         clockView.setTypeface(Typeface.DEFAULT);
         taskbar.addView(clockView);
 
-        TextView modeButton = createBarButton(controller.getActivity().getString(R.string.mode_to_mobile), 68, 0xFF90CAF9);
+        TextView keyboardButton = createBarButton("⌨", 48, ShellTokens.TEXT_SECONDARY);
+        keyboardButton.setContentDescription(controller.getActivity().getString(R.string.keyboard));
+        keyboardButton.setOnClickListener(v -> controller.showKeyboard());
+        taskbar.addView(keyboardButton);
+
+        TextView modeButton = createBarButton(controller.getActivity().getString(R.string.mode_to_mobile), 68, ShellTokens.INDICATOR);
         modeButton.setOnClickListener(v -> controller.toggleMode());
         taskbar.addView(modeButton);
 
-        TextView menuButton = createBarButton("≡", 40, Color.WHITE);
+        TextView menuButton = createBarButton("≡", 40, ShellTokens.TEXT_PRIMARY);
         menuButton.setTextSize(20);
         menuButton.setOnClickListener(v -> controller.openDrawer());
         taskbar.addView(menuButton);
@@ -173,7 +170,7 @@ public class DesktopShellView extends FrameLayout {
 
         startMenu = new ScrollView(controller.getActivity());
         GradientDrawable menuBackground = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xEE1F252C, 0xEE161B21});
-        menuBackground.setCornerRadius(UnitUtils.dpToPx(18));
+        menuBackground.setCornerRadius(ShellTokens.dp(ShellTokens.PANEL_RADIUS_DP));
         startMenu.setBackground(menuBackground);
         startMenu.setClickable(true);
         startMenu.setOnClickListener(v -> {});
@@ -322,9 +319,20 @@ public class DesktopShellView extends FrameLayout {
     }
 
     public void setStartMenuVisible(boolean visible) {
-        if (visible) rebuildStartMenu();
-        startMenu.setVisibility(visible ? VISIBLE : GONE);
-        scrim.setVisibility(visible ? VISIBLE : GONE);
+        if (visible) {
+            rebuildStartMenu();
+            startMenu.setVisibility(VISIBLE);
+            scrim.setVisibility(VISIBLE);
+            scrim.setAlpha(0f);
+            scrim.animate().alpha(1f).setDuration(ShellAnimations.ENTER_MS).start();
+            ShellAnimations.popIn(startMenu);
+        }
+        else {
+            startMenu.animate().cancel();
+            scrim.animate().cancel();
+            startMenu.setVisibility(GONE);
+            scrim.setVisibility(GONE);
+        }
     }
 
     public boolean handleBack() {
@@ -347,24 +355,32 @@ public class DesktopShellView extends FrameLayout {
         activeTaskVisible = active;
         touchActive = false;
         cancelLongPressTimer();
-        wallpaperView.setAlpha(1f);
-        wallpaperView.setVisibility(active ? GONE : VISIBLE);
+    }
+
+    public void setWallpaperVisible(boolean visible) {
+        wallpaperVisible = visible;
+        if (visible) loadWallpaper();
     }
 
     private void loadWallpaper() {
-        if (getWidth() <= 0 || getHeight() <= 0) return;
+        if (!wallpaperVisible) return;
+        android.util.DisplayMetrics metrics = controller.getActivity().getResources().getDisplayMetrics();
+        final int targetWidth = Math.max(1, metrics.widthPixels);
+        final int targetHeight = Math.max(1, metrics.heightPixels);
         new Thread(() -> {
             Bitmap source = sourceWallpaper;
             if (source == null) {
-                source = decodeWallpaper();
+                source = decodeWallpaper(targetWidth, targetHeight);
                 sourceWallpaper = source;
             }
-            final Bitmap croppedSource = source;
-            handler.post(() -> applyWallpaperCrop(croppedSource));
+            final Bitmap croppedSource = centerCrop(source, targetWidth, targetHeight);
+            if (croppedSource != null) {
+                handler.post(() -> controller.setWallpaperBitmap(croppedSource));
+            }
         }).start();
     }
 
-    private Bitmap decodeWallpaper() {
+    private Bitmap decodeWallpaper(int targetWidth, int targetHeight) {
         InputStream boundsStream = null;
         InputStream imageStream = null;
         try {
@@ -375,7 +391,7 @@ public class DesktopShellView extends FrameLayout {
             BitmapFactory.decodeStream(boundsStream, null, bounds);
 
             int sampleSize = 1;
-            int targetShortSide = Math.max(1, Math.min(getWidth(), getHeight()) * 2);
+            int targetShortSide = Math.max(1, Math.min(targetWidth, targetHeight) * 2);
             while (Math.min(bounds.outWidth, bounds.outHeight) / sampleSize > targetShortSide) {
                 sampleSize *= 2;
             }
@@ -393,10 +409,8 @@ public class DesktopShellView extends FrameLayout {
         }
     }
 
-    private void applyWallpaperCrop(Bitmap source) {
-        if (source == null || getWidth() <= 0 || getHeight() <= 0) return;
-        int targetWidth = getWidth();
-        int targetHeight = getHeight();
+    private Bitmap centerCrop(Bitmap source, int targetWidth, int targetHeight) {
+        if (source == null || targetWidth <= 0 || targetHeight <= 0) return null;
         float targetAspect = (float)targetWidth / targetHeight;
         int sourceWidth = source.getWidth();
         int sourceHeight = source.getHeight();
@@ -413,8 +427,7 @@ public class DesktopShellView extends FrameLayout {
         cropHeight = Math.min(cropHeight, sourceHeight);
         int cropX = (sourceWidth - cropWidth) / 2;
         int cropY = (sourceHeight - cropHeight) / 2;
-        Bitmap cropped = Bitmap.createBitmap(source, cropX, cropY, cropWidth, cropHeight);
-        wallpaperView.setImageBitmap(cropped);
+        return Bitmap.createBitmap(source, cropX, cropY, cropWidth, cropHeight);
     }
 
     private static void closeStream(InputStream stream) {
@@ -438,24 +451,26 @@ public class DesktopShellView extends FrameLayout {
         if (ordered.isEmpty()) ordered.addAll(directory.getSystemApps());
 
         int screenWidth = controller.getActivity().getResources().getDisplayMetrics().widthPixels;
-        int cellWidthDp = 112;
-        int columns = Math.max(4, Math.min(6, Math.round((float) screenWidth / UnitUtils.dpToPx(cellWidthDp))));
+        int cellWidthDp = 84;
+        int columns = Math.max(4, Math.min(8, Math.round((float) screenWidth / ShellTokens.dp(cellWidthDp))));
         iconGrid.setColumnCount(columns);
 
-        int cellWidth = (int)UnitUtils.dpToPx(cellWidthDp);
-        int cellHeight = (int)UnitUtils.dpToPx(98);
+        int cellWidth = (int)ShellTokens.dp(cellWidthDp);
+        int cellHeight = (int)ShellTokens.dp(92);
         for (final AppDescriptor app : ordered) {
             LinearLayout item = new LinearLayout(controller.getActivity());
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER_HORIZONTAL);
-            item.setPadding(6, 8, 6, 8);
+            item.setPadding((int)ShellTokens.dp(ShellTokens.SPACE_4), (int)ShellTokens.dp(ShellTokens.SPACE_8),
+                    (int)ShellTokens.dp(ShellTokens.SPACE_4), (int)ShellTokens.dp(ShellTokens.SPACE_8));
             item.setClickable(true);
             item.setSelected(app.appId.equals(selectedAppId));
             item.setBackgroundResource(R.drawable.app_icon_cell_background);
 
             AppIconView icon = new AppIconView(controller.getActivity());
-            icon.setApp(app, directory, 48, true);
-            item.addView(icon, new LinearLayout.LayoutParams((int)UnitUtils.dpToPx(48), (int)UnitUtils.dpToPx(48)));
+            icon.setApp(app, directory, ShellTokens.ICON_DESKTOP_DP, true);
+            item.addView(icon, new LinearLayout.LayoutParams(
+                    (int)ShellTokens.dp(ShellTokens.ICON_DESKTOP_DP), (int)ShellTokens.dp(ShellTokens.ICON_DESKTOP_DP)));
 
             TextView label = new TextView(controller.getActivity());
             label.setText(app.name);
@@ -517,10 +532,15 @@ public class DesktopShellView extends FrameLayout {
         if (startMenuList == null) return;
         startMenuList.removeAllViews();
         AppDirectory directory = controller.getDirectory();
+        List<AppDescriptor> favoriteApps = filter(directory.getFavoriteApps());
         List<AppDescriptor> systemApps = filter(directory.getSystemApps());
         List<AppDescriptor> internalApps = filter(directory.getInternalApps());
         List<AppDescriptor> externalApps = filter(directory.getExternalApps());
 
+        if (!favoriteApps.isEmpty()) {
+            startMenuList.addView(createSectionHeader(R.string.tab_favorites));
+            for (AppDescriptor app : favoriteApps) startMenuList.addView(createStartMenuAppRow(app));
+        }
         if (!systemApps.isEmpty()) {
             startMenuList.addView(createSectionHeader(R.string.tab_system));
             for (AppDescriptor app : systemApps) startMenuList.addView(createStartMenuAppRow(app));
@@ -533,7 +553,7 @@ public class DesktopShellView extends FrameLayout {
             startMenuList.addView(createSectionHeader(R.string.tab_external));
             for (AppDescriptor app : externalApps) startMenuList.addView(createStartMenuAppRow(app));
         }
-        if (systemApps.isEmpty() && internalApps.isEmpty() && externalApps.isEmpty()) {
+        if (favoriteApps.isEmpty() && systemApps.isEmpty() && internalApps.isEmpty() && externalApps.isEmpty()) {
             TextView empty = new TextView(controller.getActivity());
             empty.setText(R.string.no_apps_found);
             empty.setTextColor(0xFF9E9E9E);
@@ -568,7 +588,9 @@ public class DesktopShellView extends FrameLayout {
         if (apps == null) return result;
         for (AppDescriptor app : apps) {
             if (searchQuery.isEmpty() || app.name.toLowerCase(Locale.ROOT).contains(searchQuery)
-                    || app.appId.toLowerCase(Locale.ROOT).contains(searchQuery)) {
+                    || app.appId.toLowerCase(Locale.ROOT).contains(searchQuery)
+                    || app.executable.toLowerCase(Locale.ROOT).contains(searchQuery)
+                    || app.wmClass.toLowerCase(Locale.ROOT).contains(searchQuery)) {
                 result.add(app);
             }
         }
@@ -578,10 +600,11 @@ public class DesktopShellView extends FrameLayout {
     private TextView createSectionHeader(int titleRes) {
         TextView section = new TextView(controller.getActivity());
         section.setText(titleRes);
-        section.setTextColor(0xFF90CAF9);
+        section.setTextColor(ShellTokens.TEXT_SECONDARY);
         section.setTextSize(12);
         section.setTypeface(Typeface.DEFAULT_BOLD);
-        section.setPadding((int)UnitUtils.dpToPx(6), (int)UnitUtils.dpToPx(10), (int)UnitUtils.dpToPx(6), (int)UnitUtils.dpToPx(4));
+        section.setPadding((int)ShellTokens.dp(ShellTokens.SPACE_8), (int)ShellTokens.dp(ShellTokens.SPACE_12),
+                (int)ShellTokens.dp(ShellTokens.SPACE_8), (int)ShellTokens.dp(ShellTokens.SPACE_4));
         return section;
     }
 
@@ -589,19 +612,20 @@ public class DesktopShellView extends FrameLayout {
         LinearLayout row = new LinearLayout(controller.getActivity());
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding((int)UnitUtils.dpToPx(6), (int)UnitUtils.dpToPx(9), (int)UnitUtils.dpToPx(6), (int)UnitUtils.dpToPx(9));
+        row.setPadding((int)ShellTokens.dp(ShellTokens.SPACE_12), (int)ShellTokens.dp(ShellTokens.SPACE_8),
+                (int)ShellTokens.dp(ShellTokens.SPACE_12), (int)ShellTokens.dp(ShellTokens.SPACE_8));
         row.setClickable(true);
         row.setBackgroundResource(R.drawable.app_icon_cell_background);
 
         AppIconView icon = new AppIconView(controller.getActivity());
         icon.setApp(app, controller.getDirectory(), 28, true);
-        row.addView(icon, new LinearLayout.LayoutParams((int)UnitUtils.dpToPx(28), (int)UnitUtils.dpToPx(28)));
+        row.addView(icon, new LinearLayout.LayoutParams((int)ShellTokens.dp(28), (int)ShellTokens.dp(28)));
 
         TextView name = new TextView(controller.getActivity());
         name.setText(app.name);
-        name.setTextColor(Color.WHITE);
+        name.setTextColor(ShellTokens.TEXT_PRIMARY);
         name.setTextSize(14);
-        name.setPadding((int)UnitUtils.dpToPx(10), 0, 0, 0);
+        name.setPadding((int)ShellTokens.dp(ShellTokens.SPACE_12), 0, 0, 0);
         row.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
         row.setOnClickListener(v -> {
@@ -619,12 +643,13 @@ public class DesktopShellView extends FrameLayout {
         LinearLayout row = new LinearLayout(controller.getActivity());
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding((int)UnitUtils.dpToPx(6), (int)UnitUtils.dpToPx(10), (int)UnitUtils.dpToPx(6), (int)UnitUtils.dpToPx(10));
+        row.setPadding((int)ShellTokens.dp(ShellTokens.SPACE_12), (int)ShellTokens.dp(ShellTokens.SPACE_12),
+                (int)ShellTokens.dp(ShellTokens.SPACE_12), (int)ShellTokens.dp(ShellTokens.SPACE_12));
         row.setClickable(true);
         row.setBackgroundResource(R.drawable.app_icon_cell_background);
         TextView text = new TextView(controller.getActivity());
         text.setText(titleRes);
-        text.setTextColor(0xFFE0E0E0);
+        text.setTextColor(ShellTokens.TEXT_SECONDARY);
         text.setTextSize(14);
         row.addView(text, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         row.setOnClickListener(clickListener);
@@ -636,36 +661,54 @@ public class DesktopShellView extends FrameLayout {
         tasksContainer.removeAllViews();
         List<AppTask> tasks = controller.getTaskManager().getRunningTasks();
         for (final AppTask task : tasks) {
-            LinearLayout capsule = new LinearLayout(controller.getActivity());
-            capsule.setOrientation(LinearLayout.HORIZONTAL);
-            capsule.setGravity(Gravity.CENTER_VERTICAL);
-            int pad = (int)UnitUtils.dpToPx(8);
-            capsule.setPadding(pad, (int)UnitUtils.dpToPx(6), pad, (int)UnitUtils.dpToPx(6));
             boolean active = controller.isTaskActive(task);
             boolean minimized = controller.isTaskMinimized(task);
 
-            GradientDrawable background = new GradientDrawable();
-            background.setCornerRadius(UnitUtils.dpToPx(14));
-            background.setColor(active ? 0x553F6FA0 : 0x332F3A45);
-            capsule.setBackground(background);
+            LinearLayout capsule = new LinearLayout(controller.getActivity());
+            capsule.setOrientation(LinearLayout.VERTICAL);
+            capsule.setGravity(Gravity.CENTER_HORIZONTAL);
+            int horizontalPadding = (int)ShellTokens.dp(ShellTokens.SPACE_8);
+            capsule.setPadding(horizontalPadding, (int)ShellTokens.dp(ShellTokens.SPACE_4),
+                    horizontalPadding, (int)ShellTokens.dp(2));
+            capsule.setBackground(ShellTokens.rounded(
+                    active ? ShellTokens.ACTIVE_STRONG : ShellTokens.INACTIVE, ShellTokens.TASK_RADIUS_DP));
+
+            LinearLayout content = new LinearLayout(controller.getActivity());
+            content.setOrientation(LinearLayout.HORIZONTAL);
+            content.setGravity(Gravity.CENTER_VERTICAL);
+            capsule.addView(content, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, (int)ShellTokens.dp(ShellTokens.TASK_HEIGHT_DP - 8)));
 
             AppIconView icon = new AppIconView(controller.getActivity());
-            icon.setApp(task.app, controller.getDirectory(), 22, false);
-            capsule.addView(icon, new LinearLayout.LayoutParams((int)UnitUtils.dpToPx(22), (int)UnitUtils.dpToPx(22)));
+            icon.setApp(task.app, controller.getDirectory(), ShellTokens.ICON_TASKBAR_DP - 2, false);
+            content.addView(icon, new LinearLayout.LayoutParams(
+                    (int)ShellTokens.dp(ShellTokens.ICON_TASKBAR_DP - 2),
+                    (int)ShellTokens.dp(ShellTokens.ICON_TASKBAR_DP - 2)));
 
             TextView button = new TextView(controller.getActivity());
             String label = task.title != null && !task.title.isEmpty() ? task.title : task.app.name;
-            if (label.length() > 10) label = label.substring(0, 9) + "…";
+            if (label.length() > 12) label = label.substring(0, 11) + "…";
             button.setText(label);
             button.setTextSize(12);
-            button.setTextColor(minimized ? 0xFF90A4AE : Color.WHITE);
+            button.setTextColor(minimized ? ShellTokens.TEXT_DISABLED :
+                    active ? ShellTokens.TEXT_PRIMARY : ShellTokens.TEXT_SECONDARY);
             button.setSingleLine(true);
             button.setGravity(Gravity.CENTER);
-            button.setPadding((int)UnitUtils.dpToPx(6), 0, 0, 0);
-            capsule.addView(button, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            button.setPadding((int)ShellTokens.dp(ShellTokens.SPACE_8), 0, 0, 0);
+            content.addView(button, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (int)UnitUtils.dpToPx(34));
-            params.rightMargin = (int)UnitUtils.dpToPx(4);
+            View indicator = new View(controller.getActivity());
+            int indicatorColor = minimized ? 0x33FFFFFF : active ? ShellTokens.INDICATOR : 0x66B8C2CC;
+            indicator.setBackgroundColor(indicatorColor);
+            LinearLayout.LayoutParams indicatorParams = new LinearLayout.LayoutParams(
+                    active ? (int)ShellTokens.dp(24) : (int)ShellTokens.dp(12), (int)ShellTokens.dp(3));
+            indicatorParams.topMargin = (int)ShellTokens.dp(2);
+            capsule.addView(indicator, indicatorParams);
+
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, (int)ShellTokens.dp(ShellTokens.TASK_HEIGHT_DP + 6));
+            params.rightMargin = (int)ShellTokens.dp(ShellTokens.SPACE_4);
             tasksContainer.addView(capsule, params);
             capsule.setOnClickListener(v -> controller.focusTask(task));
             capsule.setOnLongClickListener(v -> {
@@ -691,6 +734,49 @@ public class DesktopShellView extends FrameLayout {
                 menu.show();
                 return true;
             });
+        }
+
+        int pinnedCount = 0;
+        for (AppDescriptor app : controller.getDirectory().getFavoriteApps()) {
+            if (pinnedCount >= 5) break;
+            boolean alreadyRunning = false;
+            for (AppTask task : tasks) {
+                if (task.app != null && app.appId.equals(task.app.appId)) {
+                    alreadyRunning = true;
+                    break;
+                }
+            }
+            if (alreadyRunning) continue;
+
+            LinearLayout capsule = new LinearLayout(controller.getActivity());
+            capsule.setOrientation(LinearLayout.HORIZONTAL);
+            capsule.setGravity(Gravity.CENTER_VERTICAL);
+            int horizontalPadding = (int)ShellTokens.dp(ShellTokens.SPACE_8);
+            capsule.setPadding(horizontalPadding, (int)ShellTokens.dp(ShellTokens.SPACE_4),
+                    horizontalPadding, (int)ShellTokens.dp(ShellTokens.SPACE_4));
+            capsule.setBackground(ShellTokens.rounded(ShellTokens.INACTIVE, ShellTokens.TASK_RADIUS_DP));
+
+            AppIconView icon = new AppIconView(controller.getActivity());
+            icon.setApp(app, controller.getDirectory(), ShellTokens.ICON_TASKBAR_DP - 2, false);
+            capsule.addView(icon, new LinearLayout.LayoutParams(
+                    (int)ShellTokens.dp(ShellTokens.ICON_TASKBAR_DP - 2),
+                    (int)ShellTokens.dp(ShellTokens.ICON_TASKBAR_DP - 2)));
+
+            TextView label = new TextView(controller.getActivity());
+            label.setText(app.name);
+            label.setTextSize(12);
+            label.setTextColor(ShellTokens.TEXT_SECONDARY);
+            label.setSingleLine(true);
+            label.setPadding((int)ShellTokens.dp(ShellTokens.SPACE_8), 0, 0, 0);
+            capsule.addView(label, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, (int)ShellTokens.dp(ShellTokens.TASK_HEIGHT_DP + 6));
+            params.rightMargin = (int)ShellTokens.dp(ShellTokens.SPACE_4);
+            tasksContainer.addView(capsule, params);
+            capsule.setOnClickListener(v -> controller.launchApp(app));
+            pinnedCount++;
         }
     }
 

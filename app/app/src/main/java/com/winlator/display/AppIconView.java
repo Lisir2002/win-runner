@@ -98,7 +98,7 @@ public class AppIconView extends FrameLayout {
 
     private void setTileColor(int startColor, int endColor) {
         GradientDrawable drawable = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{startColor, endColor});
-        drawable.setCornerRadius(UnitUtils.dpToPx(12));
+        drawable.setCornerRadius(ShellTokens.dp(ShellTokens.TILE_RADIUS_DP));
         setBackground(drawable);
     }
 
