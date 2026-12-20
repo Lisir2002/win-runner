@@ -30,6 +30,9 @@ public abstract class WineThemeManager {
     public static final String DEFAULT_WALLPAPER_ID = "w11";
     public static final String WIN11_WALLPAPER_ASSET = "wallpapers/w11_dark.jpg";
 
+    /** 窗口度量方案修订号：调整注册表度量写入规则后递增，让旧容器一次性重写度量。 */
+    public static final int METRICS_REVISION = 1;
+
     private static final String KEY_THEME_MANAGER = "Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager";
     private static final String KEY_PERSONALIZE = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 
@@ -125,7 +128,7 @@ public abstract class WineThemeManager {
             }
 
             registryEditor.setDwordValue("Control Panel\\Desktop", "LogPixels", dpi);
-            applyWindowMetrics(registryEditor, dpi);
+            applyWindowMetrics(registryEditor);
 
             int column = themeInfo.theme == Theme.LIGHT ? 1 : 2;
             for (String[] item : WIN11_COLORS) {
@@ -142,19 +145,18 @@ public abstract class WineThemeManager {
     }
 
     /**
-     * 按派生 DPI 联动标题栏与标题按钮尺寸（Win11 基准：32px 标题栏、46px 按钮，注册表单位为 twip）。
-     * Wine 通过 Control Panel\Desktop\WindowMetrics 读取这些系统度量。
+     * 写入标题栏与标题按钮的系统度量。注册表负值单位为 twips（1440/inch），
+     * Wine 读取时按当前 DPI 自行换算成像素；这里只写 96 DPI 基准像素，不再二次缩放，避免高 DPI 下标题栏与按钮被放大两次。
      */
-    private static void applyWindowMetrics(WineRegistryEditor registryEditor, int dpi) {
-        float scale = Math.max(0.5f, dpi / 96f);
-        int captionPx = Math.round(32f * scale);
-        int smallCaptionPx = Math.round(23f * scale);
-        int captionButtonPx = Math.round(46f * scale);
+    private static void applyWindowMetrics(WineRegistryEditor registryEditor) {
+        int captionPx = 32;
+        int smallCaptionPx = 23;
+        int captionButtonPx = 46;
         String key = "Control Panel\\Desktop\\WindowMetrics";
         registryEditor.setStringValue(key, "CaptionHeight", String.valueOf(-captionPx * 15));
         registryEditor.setStringValue(key, "SmCaptionHeight", String.valueOf(-smallCaptionPx * 15));
         registryEditor.setStringValue(key, "CaptionWidth", String.valueOf(-captionButtonPx * 15));
-        registryEditor.setStringValue(key, "SmCaptionWidth", String.valueOf(-Math.round(23f * scale) * 15));
+        registryEditor.setStringValue(key, "SmCaptionWidth", String.valueOf(-smallCaptionPx * 15));
     }
 
     /**

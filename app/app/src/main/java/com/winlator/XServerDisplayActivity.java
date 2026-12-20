@@ -626,7 +626,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
         int effectiveDpi = DisplayConfig.resolveDpi(derivedDpi, container.getExtra("logPixels", ""));
         String desktopTheme = container.getDesktopTheme();
-        String themeKey = desktopTheme+","+xServer.screenInfo+","+effectiveDpi;
+        String themeKey = desktopTheme+","+xServer.screenInfo+","+effectiveDpi+","+WineThemeManager.METRICS_REVISION;
         if (!themeKey.equals(container.getExtra("desktopTheme"))) {
             WineThemeManager.apply(this, new WineThemeManager.ThemeInfo(desktopTheme), xServer.screenInfo, effectiveDpi);
             container.putExtra("desktopTheme", themeKey);

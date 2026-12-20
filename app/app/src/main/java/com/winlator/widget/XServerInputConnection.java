@@ -219,7 +219,10 @@ public class XServerInputConnection extends BaseInputConnection {
             if (!monitorCursorUpdates || targetView.getWindowToken() == null) return;
             InputMethodManager imm = (InputMethodManager)targetView.getContext().getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
             if (imm == null) return;
+            // 设置插入标记等位置参数时，必须同时提供坐标变换矩阵，否则构建会抛异常。
+            android.graphics.Matrix matrix = new android.graphics.Matrix();
             CursorAnchorInfo info = new CursorAnchorInfo.Builder()
+                    .setMatrix(matrix)
                     .setInsertionMarkerLocation(markerX, markerY, markerY, markerY, CursorAnchorInfo.FLAG_HAS_VISIBLE_REGION)
                     .setSelectionRange(0, 0)
                     .build();
