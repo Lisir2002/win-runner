@@ -485,6 +485,9 @@
     <string name="favorite_remove">Remove from favorites</string>
     <string name="favorite_added">Added to favorites</string>
     <string name="favorite_removed">Removed from favorites</string>
+    <string name="app_properties">Properties</string>
+    <string name="app_properties_body">Name: %1$s\nExecutable: %2$s\nArguments: %3$s\nWindow class: %4$s\nSource: %5$s</string>
+    <string name="app_remove_failed">Unable to remove this item</string>
     <string name="task_running">Running</string>
     <string name="start_menu">Start</string>
     <string name="start_menu_title">Applications</string>

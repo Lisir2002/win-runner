@@ -18,7 +18,7 @@ public class SingleWindowFullscreenPolicy implements LayoutPolicy {
         if (virtualRect == null || virtualRect.width() <= 1 || virtualRect.height() <= 1) {
             virtualRect = new Rect(0, 0, Math.max(1, desktopWidth), Math.max(1, desktopHeight));
         }
-        return WindowSlot.fit(availableBounds, virtualRect);
+        return WindowSlot.fill(availableBounds, virtualRect);
     }
 
     @Override

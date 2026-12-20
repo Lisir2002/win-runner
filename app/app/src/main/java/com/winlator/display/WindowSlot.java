@@ -48,6 +48,11 @@ public class WindowSlot {
         return new WindowSlot(new RectF(left, top, left + w, top + h), virtualRect);
     }
 
+    /** 把虚拟矩形按工作区宽高分别拉伸铺满，用于单窗口/最大化填满工作区。 */
+    public static WindowSlot fill(RectF bounds, Rect virtualRect) {
+        return new WindowSlot(new RectF(bounds), virtualRect);
+    }
+
     public WindowSlot translated(float dx, float dy, RectF bounds) {
         RectF moved = new RectF(screenRect);
         moved.offset(dx, dy);

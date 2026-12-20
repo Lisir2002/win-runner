@@ -37,6 +37,7 @@ import java.util.Date;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Locale;
 
 /**
  * 类桌面模式的 App 侧桌面壳：桌面图标、任务栏、开始菜单与启动 exe 入口。
@@ -58,10 +59,8 @@ public class DesktopShellView extends FrameLayout {
     private Bitmap sourceWallpaper;
     private boolean activeTaskVisible;
     private boolean wallpaperVisible = true;
+    private boolean iconsVisible = true;
 
-    private String selectedAppId = null;
-    private String lastTapAppId = null;
-    private long lastTapTime = 0;
     private String searchQuery = "";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable clockUpdater = new Runnable() {
@@ -86,13 +85,13 @@ public class DesktopShellView extends FrameLayout {
         iconGrid.setColumnCount(4);
         iconGrid.setBackgroundColor(Color.TRANSPARENT);
         int gridMargin = (int)UnitUtils.dpToPx(12);
-        LayoutParams gridParams = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        LayoutParams gridParams = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         gridParams.gravity = Gravity.TOP | Gravity.START;
         gridParams.leftMargin = gridMargin;
+        gridParams.rightMargin = gridMargin;
         gridParams.topMargin = gridMargin;
         gridParams.bottomMargin = (int)UnitUtils.dpToPx(TASKBAR_HEIGHT_DP + 12);
         addView(iconGrid, gridParams);
-        iconGrid.setOnTouchListener(this::handleDesktopTouch);
 
         taskbar = new LinearLayout(controller.getActivity());
         taskbar.setOrientation(LinearLayout.HORIZONTAL);
@@ -223,6 +222,7 @@ public class DesktopShellView extends FrameLayout {
     }
 
     public void setIconsVisible(boolean visible) {
+        iconsVisible = visible;
         if (iconGrid != null) iconGrid.setVisibility(visible ? VISIBLE : GONE);
     }
 
@@ -364,12 +364,15 @@ public class DesktopShellView extends FrameLayout {
         ordered.addAll(directory.getExternalApps());
         if (ordered.isEmpty()) ordered.addAll(directory.getSystemApps());
 
-        int screenWidth = controller.getActivity().getResources().getDisplayMetrics().widthPixels;
-        int cellWidthDp = 84;
-        int columns = Math.max(4, Math.min(8, Math.round((float) screenWidth / ShellTokens.dp(cellWidthDp))));
+        int sideMargin = (int)UnitUtils.dpToPx(12);
+        int availableWidth = getWidth() > 0 ? getWidth() - sideMargin * 2
+                : controller.getActivity().getResources().getDisplayMetrics().widthPixels - sideMargin * 2;
+        int cellTargetDp = 84;
+        int columns = Math.max(2, Math.min(8, Math.round((float) availableWidth / ShellTokens.dp(cellTargetDp))));
+        columns = Math.min(columns, Math.max(1, ordered.size()));
+        int cellWidth = availableWidth / columns;
         iconGrid.setColumnCount(columns);
 
-        int cellWidth = (int)ShellTokens.dp(cellWidthDp);
         int cellHeight = (int)ShellTokens.dp(92);
         for (final AppDescriptor app : ordered) {
             LinearLayout item = new LinearLayout(controller.getActivity());
@@ -378,7 +381,6 @@ public class DesktopShellView extends FrameLayout {
             item.setPadding((int)ShellTokens.dp(ShellTokens.SPACE_4), (int)ShellTokens.dp(ShellTokens.SPACE_8),
                     (int)ShellTokens.dp(ShellTokens.SPACE_4), (int)ShellTokens.dp(ShellTokens.SPACE_8));
             item.setClickable(true);
-            item.setSelected(app.appId.equals(selectedAppId));
             item.setBackgroundResource(R.drawable.app_icon_cell_background);
 
             AppIconView icon = new AppIconView(controller.getActivity());
@@ -395,7 +397,7 @@ public class DesktopShellView extends FrameLayout {
             label.setEllipsize(TextUtils.TruncateAt.END);
             label.setShadowLayer(3, 0, 1, 0xCC000000);
             label.setPadding(0, (int)UnitUtils.dpToPx(4), 0, 0);
-            item.addView(label, new LinearLayout.LayoutParams(cellWidth - 12, ViewGroup.LayoutParams.WRAP_CONTENT));
+            item.addView(label, new LinearLayout.LayoutParams(cellWidth - (int)ShellTokens.dp(ShellTokens.SPACE_8), ViewGroup.LayoutParams.WRAP_CONTENT));
 
             item.setOnClickListener(v -> handleIconClick(app));
             item.setOnLongClickListener(v -> {
@@ -408,21 +410,11 @@ public class DesktopShellView extends FrameLayout {
             params.height = cellHeight;
             iconGrid.addView(item, params);
         }
+        iconGrid.setVisibility(iconsVisible ? VISIBLE : GONE);
     }
 
     private void handleIconClick(AppDescriptor app) {
-        long now = System.currentTimeMillis();
-        if (app.appId.equals(lastTapAppId) && now - lastTapTime < 420) {
-            lastTapAppId = null;
-            lastTapTime = 0;
-            controller.launchApp(app);
-        }
-        else {
-            lastTapAppId = app.appId;
-            lastTapTime = now;
-            selectedAppId = app.appId;
-            rebuildIconGrid();
-        }
+        controller.launchApp(app);
     }
 
     private void showIconMenu(View anchor, final AppDescriptor app) {
@@ -430,12 +422,25 @@ public class DesktopShellView extends FrameLayout {
         menu.getMenu().add(R.string.open_app);
         boolean favorite = controller.getDirectory().isFavorite(app.appId);
         menu.getMenu().add(favorite ? R.string.favorite_remove : R.string.favorite_add);
+        menu.getMenu().add(R.string.app_properties);
+        boolean removable = app.sourcePath != null && !app.sourcePath.isEmpty()
+                && (app.sourcePath.toLowerCase(Locale.ROOT).endsWith(".desktop")
+                    || app.sourcePath.toLowerCase(Locale.ROOT).endsWith(".lnk"));
+        if (removable) menu.getMenu().add(R.string.remove);
         menu.setOnMenuItemClickListener(item -> {
-            if (item.getTitle().toString().equals(controller.getActivity().getString(R.string.open_app))) {
+            String title = item.getTitle().toString();
+            if (title.equals(controller.getActivity().getString(R.string.open_app))) {
                 controller.launchApp(app);
             }
-            else {
+            else if (title.equals(controller.getActivity().getString(R.string.favorite_add))
+                    || title.equals(controller.getActivity().getString(R.string.favorite_remove))) {
                 controller.toggleFavorite(app);
+            }
+            else if (title.equals(controller.getActivity().getString(R.string.app_properties))) {
+                controller.showAppProperties(app);
+            }
+            else if (title.equals(controller.getActivity().getString(R.string.remove))) {
+                controller.removeApp(app);
             }
             return true;
         });
@@ -703,6 +708,7 @@ public class DesktopShellView extends FrameLayout {
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
+        rebuildIconGrid();
         loadWallpaper();
     }
 

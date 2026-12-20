@@ -40,9 +40,11 @@ import com.winlator.xserver.Window;
 import com.winlator.xserver.XLock;
 import com.winlator.xserver.XServer;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 显示会话控制器：统一协调类桌面模式与移动端简化模式的展示层。
@@ -385,7 +387,7 @@ public class DisplayController implements AppTaskManager.Listener {
         }
         int[] array = new int[ids.size()];
         for (int i = 0; i < array.length; i++) array[i] = ids.get(i);
-        int topOffset = (int)UnitUtils.dpToPx(TaskHost.TOP_BAR_DP);
+        int topOffset = mode == DisplayMode.DESKTOP ? 0 : (int)UnitUtils.dpToPx(TaskHost.TOP_BAR_DP);
         Rect screenRect = new Rect(
                 Math.round(slot.screenRect.left),
                 topOffset + Math.round(slot.screenRect.top),
@@ -532,6 +534,33 @@ public class DisplayController implements AppTaskManager.Listener {
         boolean favorite = directory.toggleFavorite(app.appId);
         String message = activity.getString(favorite ? R.string.favorite_added : R.string.favorite_removed);
         Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
+        refreshLaunchers(false);
+    }
+
+    public void showAppProperties(AppDescriptor app) {
+        if (app == null) return;
+        String body = activity.getString(R.string.app_properties_body,
+                app.name, app.executable, app.arguments, app.wmClass, app.sourcePath);
+        new AlertDialog.Builder(activity)
+                .setTitle(R.string.app_properties)
+                .setMessage(body)
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
+    }
+
+    public void removeApp(AppDescriptor app) {
+        if (app == null) return;
+        boolean removed = false;
+        if (app.sourcePath != null && !app.sourcePath.isEmpty()) {
+            String lower = app.sourcePath.toLowerCase(Locale.ROOT);
+            if (lower.endsWith(".desktop") || lower.endsWith(".lnk")) {
+                File file = new File(app.sourcePath);
+                removed = file.isFile() && file.delete();
+            }
+        }
+        if (directory.isFavorite(app.appId)) directory.toggleFavorite(app.appId);
+        directory.rebuild();
+        Toast.makeText(activity, removed ? R.string.favorite_removed : R.string.app_remove_failed, Toast.LENGTH_SHORT).show();
         refreshLaunchers(false);
     }
 
