@@ -238,6 +238,7 @@
     <string name="box64_logs">Box64 Logs</string>
     <string name="export">Export</string>
     <string name="logs_exported_to">Logs exported to</string>
+    <string name="logs_cleared">Logs cleared</string>
     <string name="general">General</string>
     <string name="startup_selection">Startup Selection</string>
     <string name="wine_debug_channel">Wine Debug Channel</string>

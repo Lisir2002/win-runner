@@ -35,7 +35,11 @@ public class DebugDialog extends ContentDialog implements Callback<String> {
         llBottomBarPanel.setVisibility(View.VISIBLE);
 
         View toolbarView = LayoutInflater.from(context).inflate(R.layout.debug_toolbar, llBottomBarPanel, false);
-        toolbarView.findViewById(R.id.BTClear).setOnClickListener((v) -> logView.clear());
+        toolbarView.findViewById(R.id.BTClear).setOnClickListener((v) -> {
+            LogManager.clearLogs();
+            logView.clear();
+            AppUtils.showToast(context, context.getString(R.string.logs_cleared));
+        });
 
         ImageButton pauseButton = toolbarView.findViewById(R.id.BTPause);
         pauseButton.setOnClickListener((v) -> {
@@ -52,7 +56,18 @@ public class DebugDialog extends ContentDialog implements Callback<String> {
         });
         llBottomBarPanel.addView(toolbarView);
 
-        for (String line : LogManager.recentText().split("\n")) {
+        loadHistory();
+    }
+
+    /** 加载当前环形缓冲与全部持久化日志（会话归档、崩溃报告、退出堆栈）。 */
+    private void loadHistory() {
+        logView.clear();
+        appendText(LogManager.recentText());
+        appendText(LogManager.readAllPersistedText());
+    }
+
+    private void appendText(String text) {
+        for (String line : text.split("\n")) {
             if (!line.isEmpty()) logView.append(line);
         }
     }

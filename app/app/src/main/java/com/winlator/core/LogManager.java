@@ -403,6 +403,21 @@ public final class LogManager {
         return sb.toString();
     }
 
+    /** 合并全部持久化日志（会话归档、崩溃报告、退出堆栈），供历史查看弹窗加载。 */
+    public static String readAllPersistedText() {
+        StringBuilder sb = new StringBuilder();
+        for (File file : getLogFiles()) {
+            sb.append("\n==== ").append(file.getName()).append(" ====\n");
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                    new java.io.FileInputStream(file), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) sb.append(line).append('\n');
+            }
+            catch (IOException ignored) {}
+        }
+        return sb.toString();
+    }
+
     public static void clearLogs() {
         if (!initialized) return;
         synchronized (ring) {
