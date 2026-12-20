@@ -65,6 +65,7 @@ public class DesktopShellView extends FrameLayout {
     private final CursorView cursorView;
     private Bitmap sourceWallpaper;
     private Pointer.OnPointerMotionListener pointerListener;
+    private boolean activeTaskVisible;
     private boolean touchActive;
     private boolean touchLongPressRight;
     private float touchStartX;
@@ -249,6 +250,7 @@ public class DesktopShellView extends FrameLayout {
 
     private boolean handleDesktopTouch(View view, MotionEvent event) {
         int action = event.getActionMasked();
+        if (activeTaskVisible) return false;
         if (event.isFromSource(InputDevice.SOURCE_MOUSE) && controller.handleExternalMouseEvent(event)) {
             return true;
         }
@@ -342,8 +344,11 @@ public class DesktopShellView extends FrameLayout {
     }
 
     public void setDesktopActive(boolean active) {
+        activeTaskVisible = active;
+        touchActive = false;
+        cancelLongPressTimer();
         wallpaperView.setAlpha(1f);
-        wallpaperView.setVisibility(VISIBLE);
+        wallpaperView.setVisibility(active ? GONE : VISIBLE);
     }
 
     private void loadWallpaper() {
