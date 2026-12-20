@@ -44,6 +44,8 @@ public class WindowManager extends XResourceManager {
         default void onUpdateWindowAttributes(Window window, Bitmask mask) {}
 
         default void onModifyWindowProperty(Window window, Property property) {}
+
+        default void onDestroyWindow(Window window) {}
     }
 
     public WindowManager(ScreenInfo screenInfo, DrawableManager drawableManager) {
@@ -57,6 +59,12 @@ public class WindowManager extends XResourceManager {
 
     public Window getWindow(int id) {
         return windows.get(id);
+    }
+
+    public ArrayList<Window> getWindows() {
+        ArrayList<Window> result = new ArrayList<>(windows.size());
+        for (int i = 0; i < windows.size(); i++) result.add(windows.valueAt(i));
+        return result;
     }
 
     public ArrayList<Window> findDialogWindows(int id) {
@@ -91,6 +99,7 @@ public class WindowManager extends XResourceManager {
         Window parent = window.getParent();
         window.sendEvent(Event.STRUCTURE_NOTIFY, new DestroyNotify(window, window));
         parent.sendEvent(Event.SUBSTRUCTURE_NOTIFY, new DestroyNotify(parent, window));
+        triggerOnDestroyWindow(window);
         windows.remove(window.id);
         if (window.isInputOutput()) drawableManager.removeDrawable(window.getContent().id);
         triggerOnFreeResourceListener(window);
@@ -359,6 +368,12 @@ public class WindowManager extends XResourceManager {
     public void triggerOnModifyWindowProperty(Window window, Property property) {
         for (int i = onWindowModificationListeners.size()-1; i >= 0; i--) {
             onWindowModificationListeners.get(i).onModifyWindowProperty(window, property);
+        }
+    }
+
+    public void triggerOnDestroyWindow(Window window) {
+        for (int i = onWindowModificationListeners.size()-1; i >= 0; i--) {
+            onWindowModificationListeners.get(i).onDestroyWindow(window);
         }
     }
 }

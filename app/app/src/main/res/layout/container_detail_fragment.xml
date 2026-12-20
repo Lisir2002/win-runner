@@ -188,6 +188,35 @@
                 android:layout_width="match_parent"
                 android:entries="@array/hud_mode_entries" />
 
+            <LinearLayout
+                android:id="@+id/LLBuiltinApps"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="vertical"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:background="?android:attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/builtin_apps"
+                    android:textColor="?attr/colorPrimaryText"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/TVBuiltinAppsSummary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/builtin_apps_summary_none"
+                    android:textColor="?attr/colorAccent"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
             <com.google.android.material.tabs.TabLayout
                 android:id="@+id/TabLayout"
                 android:layout_width="match_parent"

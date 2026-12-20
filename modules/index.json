@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "catalogVersion": "1.0.0",
+  "catalogVersion": "1.1.0",
   "updatedAt": "2026-12-20",
   "modules": [
     {
@@ -328,5 +328,31 @@
       "description": "通过 GLES 提供 OpenGL 支持，天玑等 Mali GPU 的默认 OpenGL 后端",
       "unpack": false
     }
+  ],
+  "categories": [
+    {
+      "id": "runtime",
+      "name": "运行时"
+    },
+    {
+      "id": "component",
+      "name": "组件"
+    },
+    {
+      "id": "driver",
+      "name": "GPU 驱动"
+    },
+    {
+      "id": "app",
+      "name": "应用内置"
+    }
+  ],
+  "mirrors": [
+    "https://gh-proxy.com/",
+    "https://gh-proxy.org/",
+    "https://ghproxy.net/",
+    "https://ghfast.top/",
+    "https://github.moeyy.xyz/",
+    "https://gh.llkk.cc/"
   ]
 }

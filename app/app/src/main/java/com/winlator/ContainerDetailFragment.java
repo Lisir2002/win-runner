@@ -38,15 +38,18 @@ import com.winlator.container.Drive;
 import com.winlator.container.GraphicsDrivers;
 import com.winlator.contentdialog.AddEnvVarDialog;
 import com.winlator.contentdialog.AudioDriverConfigDialog;
+import com.winlator.contentdialog.BuiltinAppPickerDialog;
 import com.winlator.contentdialog.ContentDialog;
 import com.winlator.contentdialog.VortekConfigDialog;
 import com.winlator.core.AppUtils;
+import com.winlator.core.BuiltinAppManager;
 import com.winlator.core.Callback;
 import com.winlator.container.DXWrapperPicker;
 import com.winlator.core.EnvVars;
 import com.winlator.core.FileUtils;
 import com.winlator.container.GraphicsDriverPicker;
 import com.winlator.core.KeyValueSet;
+import com.winlator.core.ModuleManager;
 import com.winlator.core.PreloaderDialog;
 import com.winlator.core.StringUtils;
 import com.winlator.core.WineInfo;
@@ -69,7 +72,9 @@ import org.json.JSONObject;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.concurrent.Executors;
 
 public class ContainerDetailFragment extends Fragment {
     private ContainerManager manager;
@@ -77,6 +82,8 @@ public class ContainerDetailFragment extends Fragment {
     private Container container;
     private PreloaderDialog preloaderDialog;
     private Callback<String> openDirectoryCallback;
+    private ArrayList<String> selectedBuiltinApps = new ArrayList<>();
+    private boolean reinjectBuiltinUpdates;
 
     public ContainerDetailFragment() {
         this(0);
@@ -122,6 +129,7 @@ public class ContainerDetailFragment extends Fragment {
         final View view = inflater.inflate(R.layout.container_detail_fragment, root, false);
         manager = new ContainerManager(context);
         container = containerId > 0 ? manager.getContainerById(containerId) : null;
+        selectedBuiltinApps = isEditMode() ? BuiltinAppManager.getSelectedIds(container) : new ArrayList<>();
 
         final EditText etName = view.findViewById(R.id.ETName);
 
@@ -176,6 +184,7 @@ public class ContainerDetailFragment extends Fragment {
         final EnvVarsView envVarsView = createEnvVarsTab(view);
         createWinComponentsTab(view, isEditMode() ? container.getWinComponents() : Container.DEFAULT_WINCOMPONENTS);
         createDrivesTab(view);
+        setupBuiltinAppsRow(view);
 
         AppUtils.setupTabLayout(view, R.id.TabLayout, (tabResId) -> {
             if (tabResId == R.id.LLTabAdvanced) if ((byte)sWinVersion.getTag() == -1) WinVersions.loadSpinner(container, sWinVersion);
@@ -219,6 +228,10 @@ public class ContainerDetailFragment extends Fragment {
                     container.setStartupSelection(startupSelection);
                     container.setBox64Preset(box64Preset);
                     container.setDesktopTheme(desktopTheme);
+
+                    final ArrayList<String> oldBuiltinApps = BuiltinAppManager.getSelectedIds(container);
+                    final ArrayList<String> newBuiltinApps = new ArrayList<>(selectedBuiltinApps);
+                    BuiltinAppManager.setSelectedIds(container, newBuiltinApps);
                     container.saveData();
 
                     saveWineRegistryKeys(view);
@@ -226,7 +239,14 @@ public class ContainerDetailFragment extends Fragment {
                     boolean requireRestart = graphicsDriver.equals(GraphicsDrivers.VORTEK) && VortekConfigDialog.isRequireRestart(oldGraphicsDriverConfig, graphicsDriverConfig);
                     if (requireRestart) ContentDialog.confirm(context, R.string.the_settings_have_been_changed_do_you_want_to_restart_the_app, () -> AppUtils.restartApplication(context));
 
-                    getActivity().onBackPressed();
+                    boolean builtinSelectionChanged = !sameIds(oldBuiltinApps, newBuiltinApps);
+                    boolean hasBuiltinUpdates = BuiltinAppManager.countPendingUpdates(context, container, newBuiltinApps) > 0;
+                    if (builtinSelectionChanged || (reinjectBuiltinUpdates && hasBuiltinUpdates)) {
+                        applyBuiltinSelectionAsync(context, newBuiltinApps, reinjectBuiltinUpdates);
+                    }
+                    else {
+                        getActivity().onBackPressed();
+                    }
                 }
                 else {
                     JSONObject data = new JSONObject();
@@ -248,6 +268,12 @@ public class ContainerDetailFragment extends Fragment {
                     data.put("box64Preset", box64Preset);
                     data.put("desktopTheme", desktopTheme);
 
+                    if (!selectedBuiltinApps.isEmpty()) {
+                        JSONObject extraData = new JSONObject();
+                        extraData.put(BuiltinAppManager.EXTRA_SELECTED, BuiltinAppManager.joinIds(selectedBuiltinApps));
+                        data.put("extraData", extraData);
+                    }
+
                     if (wineInfos.size() > 1) {
                         data.put("wineVersion", wineInfos.get(sWineVersion.getSelectedItemPosition()).identifier());
                     }
@@ -266,6 +292,75 @@ public class ContainerDetailFragment extends Fragment {
             catch (JSONException e) {}
         });
         return view;
+    }
+
+    private void setupBuiltinAppsRow(final View view) {
+        final TextView summaryView = view.findViewById(R.id.TVBuiltinAppsSummary);
+        updateBuiltinAppsSummary(summaryView);
+        view.findViewById(R.id.LLBuiltinApps).setOnClickListener((v) -> {
+            Context context = getContext();
+            if (context == null) return;
+            BuiltinAppPickerDialog dialog = new BuiltinAppPickerDialog(context, isEditMode() ? container : null, selectedBuiltinApps, (ids, reinjectUpdates) -> {
+                selectedBuiltinApps = new ArrayList<>(ids);
+                reinjectBuiltinUpdates = reinjectUpdates;
+                updateBuiltinAppsSummary(summaryView);
+            });
+            dialog.show();
+        });
+    }
+
+    private void updateBuiltinAppsSummary(TextView summaryView) {
+        Context context = getContext();
+        if (context == null || summaryView == null) return;
+        if (selectedBuiltinApps.isEmpty()) {
+            summaryView.setText(R.string.builtin_apps_summary_none);
+            return;
+        }
+        StringBuilder names = new StringBuilder();
+        int pendingUpdates = 0;
+        int missing = 0;
+        Container target = isEditMode() ? container : null;
+        for (String id : selectedBuiltinApps) {
+            ModuleManager.Module module = ModuleManager.findModule(context, id);
+            String name = module != null ? module.name : id;
+            if (names.length() > 0) names.append("、");
+            names.append(name);
+            if (module == null || !ModuleManager.isInstalled(context, id)) {
+                missing++;
+            }
+            else if (target != null && BuiltinAppManager.hasPendingUpdate(context, target, module)) {
+                pendingUpdates++;
+            }
+        }
+        String text = getString(R.string.builtin_apps_summary, selectedBuiltinApps.size(), names.toString());
+        if (pendingUpdates > 0) text += getString(R.string.builtin_apps_summary_update, pendingUpdates);
+        if (missing > 0) text += getString(R.string.builtin_apps_summary_missing, missing);
+        summaryView.setText(text);
+    }
+
+    private static boolean sameIds(List<String> first, List<String> second) {
+        return new LinkedHashSet<>(first).equals(new LinkedHashSet<>(second));
+    }
+
+    private void applyBuiltinSelectionAsync(final Context context, final ArrayList<String> selection, final boolean reinjectUpdates) {
+        final Activity activity = getActivity();
+        if (activity == null) return;
+        preloaderDialog.show(R.string.builtin_apps_applying);
+        final Context appContext = context.getApplicationContext();
+        Executors.newSingleThreadExecutor().execute(() -> {
+            BuiltinAppManager.ApplyResult result = BuiltinAppManager.applySelection(appContext, container, selection, reinjectUpdates);
+            activity.runOnUiThread(() -> {
+                preloaderDialog.close();
+                if (result.failed > 0) {
+                    String error = result.errors.isEmpty() ? "" : result.errors.get(0);
+                    AppUtils.showToast(activity, activity.getString(R.string.builtin_apps_apply_partial, result.applied, result.failed, error));
+                }
+                else if (result.applied > 0) {
+                    AppUtils.showToast(activity, activity.getString(R.string.builtin_apps_apply_done, result.applied));
+                }
+                if (isAdded() && getActivity() != null) getActivity().onBackPressed();
+            });
+        });
     }
 
     private void saveWineRegistryKeys(View view) {

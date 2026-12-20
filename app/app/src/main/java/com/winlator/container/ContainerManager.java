@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Handler;
 
 import com.winlator.R;
+import com.winlator.core.BuiltinAppManager;
 import com.winlator.core.Callback;
 import com.winlator.core.FileUtils;
 import com.winlator.core.TarCompressorUtils;
@@ -116,6 +117,7 @@ public class ContainerManager {
             }
 
             container.saveData();
+            BuiltinAppManager.applyPending(context, container);
             maxContainerId++;
             containers.add(container);
             return container;
@@ -154,6 +156,12 @@ public class ContainerManager {
         dstContainer.setStartupSelection(srcContainer.getStartupSelection());
         dstContainer.setBox64Preset(srcContainer.getBox64Preset());
         dstContainer.setDesktopTheme(srcContainer.getDesktopTheme());
+        BuiltinAppManager.copyContainerExtras(srcContainer, dstContainer);
+        dstContainer.setDisplayMode(srcContainer.getDisplayMode());
+        for (String key : new String[]{"recentApps", "favoriteApps"}) {
+            String value = srcContainer.getExtra(key, "");
+            if (!value.isEmpty()) dstContainer.putExtra(key, value);
+        }
         dstContainer.saveData();
 
         maxContainerId++;

@@ -26,6 +26,20 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
     public static final short MAX_TAP_MILLISECONDS = 200;
     public static final float CURSOR_ACCELERATION = 1.5f;
     public static final byte CURSOR_ACCELERATION_THRESHOLD = 6;
+    private static final long LONG_PRESS_MILLIS = 520;
+
+    /** 判断触摸落点是否位于窗口标题栏，用于直接拖动窗口。 */
+    public interface DragInterceptor {
+        boolean shouldDrag(int virtualX, int virtualY);
+    }
+
+    private DragInterceptor dragInterceptor;
+    private boolean longPressRightClickEnabled = false;
+    private boolean titleBarDragging = false;
+    private int dragPointerId = -1;
+    private int longPressPointerId = -1;
+    private Finger longPressFinger = null;
+    private Runnable longPressRunnable = null;
     private final Finger[] fingers = new Finger[MAX_FINGERS];
     private byte numFingers = 0;
     private float sensitivity = 1.0f;
@@ -149,8 +163,22 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
                 if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return true;
                 scrollAccumY = 0;
                 scrolling = false;
-                fingers[pointerId] = new Finger(event.getX(actionIndex), event.getY(actionIndex));
+                Finger newFinger = new Finger(event.getX(actionIndex), event.getY(actionIndex));
+                fingers[pointerId] = newFinger;
                 numFingers++;
+
+                if (numFingers == 1 && isEnabled() && dragInterceptor != null && dragInterceptor.shouldDrag(newFinger.x, newFinger.y)) {
+                    titleBarDragging = true;
+                    dragPointerId = pointerId;
+                    xServer.injectPointerMove(newFinger.x, newFinger.y);
+                    xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT);
+                }
+                else if (numFingers == 1 && isEnabled() && longPressRightClickEnabled) {
+                    scheduleLongPress(pointerId, newFinger);
+                }
+                else if (numFingers > 1) {
+                    cancelLongPressTimer();
+                }
                 break;
             case MotionEvent.ACTION_MOVE:
                 if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
@@ -163,7 +191,13 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
                             int pointerIndex = event.findPointerIndex(i);
                             if (pointerIndex >= 0) {
                                 fingers[i].update(event.getX(pointerIndex), event.getY(pointerIndex));
-                                handleFingerMove(fingers[i]);
+                                if (titleBarDragging && i == dragPointerId) {
+                                    if (isEnabled()) xServer.injectPointerMove(fingers[i].x, fingers[i].y);
+                                }
+                                else {
+                                    if (longPressFinger == fingers[i] && fingers[i].travelDistance() > MAX_TAP_TRAVEL_DISTANCE) cancelLongPressTimer();
+                                    handleFingerMove(fingers[i]);
+                                }
                             }
                             else {
                                 handleFingerUp(fingers[i]);
@@ -178,18 +212,67 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
             case MotionEvent.ACTION_POINTER_UP:
                 if (fingers[pointerId] != null) {
                     fingers[pointerId].update(event.getX(actionIndex), event.getY(actionIndex));
-                    handleFingerUp(fingers[pointerId]);
+                    if (titleBarDragging && pointerId == dragPointerId) {
+                        xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
+                        titleBarDragging = false;
+                        dragPointerId = -1;
+                    }
+                    else {
+                        handleFingerUp(fingers[pointerId]);
+                    }
+                    if (longPressFinger == fingers[pointerId]) cancelLongPressTimer();
                     fingers[pointerId] = null;
                     numFingers--;
                 }
                 break;
             case MotionEvent.ACTION_CANCEL:
+                cancelLongPressTimer();
+                if (titleBarDragging) {
+                    xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
+                    titleBarDragging = false;
+                    dragPointerId = -1;
+                }
                 for (byte i = 0; i < MAX_FINGERS; i++) fingers[i] = null;
                 numFingers = 0;
                 break;
         }
 
         return true;
+    }
+
+    private void scheduleLongPress(final int pointerId, final Finger finger) {
+        cancelLongPressTimer();
+        longPressPointerId = pointerId;
+        longPressFinger = finger;
+        longPressRunnable = () -> {
+            if (longPressFinger != finger || numFingers != 1 || !isEnabled()) return;
+            if (finger.travelDistance() > MAX_TAP_TRAVEL_DISTANCE) return;
+            longPressFinger = null;
+            longPressPointerId = -1;
+            longPressRunnable = null;
+            xServer.injectPointerMove(finger.x, finger.y);
+            xServer.injectPointerButtonPress(Pointer.Button.BUTTON_RIGHT);
+            xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT);
+        };
+        postDelayed(longPressRunnable, LONG_PRESS_MILLIS);
+    }
+
+    private void cancelLongPressTimer() {
+        if (longPressRunnable != null) {
+            removeCallbacks(longPressRunnable);
+            longPressRunnable = null;
+        }
+        longPressFinger = null;
+        longPressPointerId = -1;
+    }
+
+    public void setDragInterceptor(DragInterceptor dragInterceptor) {
+        this.dragInterceptor = dragInterceptor;
+    }
+
+    public void setLongPressRightClickEnabled(boolean enabled) {
+        this.longPressRightClickEnabled = enabled;
+        if (!enabled) cancelLongPressTimer();
     }
 
     private void handleFingerUp(Finger finger1) {

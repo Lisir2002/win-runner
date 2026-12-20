@@ -3,6 +3,7 @@ package com.winlator.renderer;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Rect;
 import android.opengl.EGL14;
 import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
@@ -16,6 +17,7 @@ import com.winlator.core.GPUHelper;
 import com.winlator.core.ImageUtils;
 import com.winlator.math.Mathf;
 import com.winlator.math.XForm;
+import com.winlator.renderer.material.BackgroundMaterial;
 import com.winlator.renderer.material.CursorMaterial;
 import com.winlator.renderer.material.ScreenMaterial;
 import com.winlator.renderer.material.WindowMaterial;
@@ -48,6 +50,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private final float[] tmpXForm2 = XForm.getInstance();
     private final CursorMaterial cursorMaterial = new CursorMaterial();
     private final WindowMaterial windowMaterial = new WindowMaterial();
+    private final BackgroundMaterial backgroundMaterial = new BackgroundMaterial();
     public final ViewTransformation viewTransformation = new ViewTransformation();
     private final Drawable rootCursorDrawable;
     private final ArrayList<RenderableWindow> renderableWindows = new ArrayList<>();
@@ -61,6 +64,17 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private int cursorForeColor = 0x000000;
     private boolean screenOffsetYRelativeToCursor = false;
     private float magnifierZoom = 1.0f;
+    private boolean desktopBackgroundEnabled = false;
+    private boolean taskFocusMode = false;
+    private int[] taskFocusWindowIds = new int[0];
+    private int focusVirtualX;
+    private int focusVirtualY;
+    private int focusVirtualW;
+    private int focusVirtualH;
+    private int focusScreenX;
+    private int focusScreenY;
+    private int focusScreenW;
+    private int focusScreenH;
     protected short surfaceWidth;
     protected short surfaceHeight;
     public final EffectComposer effectComposer = new EffectComposer(this);
@@ -121,6 +135,23 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     }
 
     protected void drawFrame() {
+        if (taskFocusMode && focusVirtualW > 0 && focusVirtualH > 0 && focusScreenW > 0 && focusScreenH > 0 && surfaceWidth > 0 && surfaceHeight > 0) {
+            if (viewportNeedsUpdate) {
+                GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight);
+                viewportNeedsUpdate = false;
+            }
+            float kx = xServer.screenInfo.width / (float)Math.max(1, surfaceWidth);
+            float ky = xServer.screenInfo.height / (float)Math.max(1, surfaceHeight);
+            float scaleX = (focusScreenW / (float)focusVirtualW) * kx;
+            float scaleY = (focusScreenH / (float)focusVirtualH) * ky;
+            float dx = focusScreenX * kx - focusVirtualX * scaleX;
+            float dy = focusScreenY * ky - focusVirtualY * scaleY;
+            XForm.set(tmpXForm2, dx, dy, scaleX, scaleY);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            renderWindows();
+            return;
+        }
+
         if (viewportNeedsUpdate) {
             if (fullscreen) {
                 GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight);
@@ -130,6 +161,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         }
 
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        if (desktopBackgroundEnabled) renderBackground();
 
         float pointerX = 0;
         float pointerY = 0;
@@ -190,6 +222,74 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     @Override
     public void onPointerMove(short x, short y) {
+        xServerView.requestRender();
+    }
+
+    private boolean isWindowVisibleInCurrentMode(Window window) {
+        if (!taskFocusMode) return true;
+        if (taskFocusWindowIds.length == 0) return false;
+        Window top = window;
+        while (true) {
+            Window parent = top.getParent();
+            if (parent == null || parent == xServer.windowManager.rootWindow || parent.isDesktopWindow()) break;
+            top = parent;
+        }
+        for (int id : taskFocusWindowIds) {
+            if (id == top.id) return true;
+        }
+        return false;
+    }
+
+    private void renderBackground() {
+        backgroundMaterial.use();
+        backgroundMaterial.setUniformColor(backgroundMaterial.uniforms.topColor, 0x1d2f45);
+        backgroundMaterial.setUniformColor(backgroundMaterial.uniforms.bottomColor, 0x0b1118);
+        quadVertices.bind(backgroundMaterial.programId);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, quadVertices.count());
+        quadVertices.disable();
+    }
+
+    /** 只显示任务关联的 X11 窗口，并把 focusVirtualRect 等比映射到屏幕上的 focusScreenRect。 */
+    public void setTaskFocus(int[] windowIds, Rect virtualRect, Rect screenRect) {
+        if (windowIds == null || virtualRect == null || screenRect == null || windowIds.length == 0) {
+            clearTaskFocus();
+            return;
+        }
+        taskFocusWindowIds = windowIds.clone();
+        focusVirtualX = virtualRect.left;
+        focusVirtualY = virtualRect.top;
+        focusVirtualW = virtualRect.width();
+        focusVirtualH = virtualRect.height();
+        focusScreenX = screenRect.left;
+        focusScreenY = screenRect.top;
+        focusScreenW = screenRect.width();
+        focusScreenH = screenRect.height();
+        taskFocusMode = true;
+        xServerView.queueEvent(() -> {
+            viewportNeedsUpdate = true;
+            updateScene();
+        });
+        xServerView.requestRender();
+    }
+
+    public void clearTaskFocus() {
+        if (!taskFocusMode) return;
+        taskFocusMode = false;
+        taskFocusWindowIds = new int[0];
+        xServerView.queueEvent(() -> {
+            viewportNeedsUpdate = true;
+            updateScene();
+        });
+        xServerView.requestRender();
+    }
+
+    public boolean isTaskFocusMode() {
+        return taskFocusMode;
+    }
+
+    public void setDesktopBackgroundEnabled(boolean enabled) {
+        if (desktopBackgroundEnabled == enabled) return;
+        desktopBackgroundEnabled = enabled;
         xServerView.requestRender();
     }
 
@@ -299,7 +399,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     private void collectRenderableWindows(Window window, int x, int y) {
         if (!window.isRenderable()) return;
-        if (window != xServer.windowManager.rootWindow && window.attributes.isViewable()) {
+        if (window != xServer.windowManager.rootWindow && window.attributes.isViewable() && isWindowVisibleInCurrentMode(window)) {
             Window parent = window.getParent();
             boolean transparent = window.attributes.isTransparent() || parent.attributes.isTransparent() || parent.isLayered() || window.isLayered();
 

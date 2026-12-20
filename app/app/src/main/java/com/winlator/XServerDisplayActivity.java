@@ -45,6 +45,7 @@ import com.winlator.contentdialog.VKD3DConfigDialog;
 import com.winlator.contentdialog.VirGLConfigDialog;
 import com.winlator.contentdialog.WineD3DConfigDialog;
 import com.winlator.core.AppUtils;
+import com.winlator.core.BuiltinAppManager;
 import com.winlator.core.DefaultVersion;
 import com.winlator.core.EnvVars;
 import com.winlator.core.FileUtils;
@@ -63,6 +64,8 @@ import com.winlator.core.WineRegistryEditor;
 import com.winlator.core.WineStartMenuCreator;
 import com.winlator.core.WineThemeManager;
 import com.winlator.core.WineUtils;
+import com.winlator.display.DisplayController;
+import com.winlator.display.DisplayMode;
 import com.winlator.inputcontrols.ControlsProfile;
 import com.winlator.inputcontrols.ExternalController;
 import com.winlator.inputcontrols.InputControlsManager;
@@ -137,6 +140,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     public int frameRatingWindowId = -1;
     private Win32AppWorkarounds win32AppWorkarounds;
     private String screenEffectProfile;
+    private DisplayController displayController;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -342,6 +346,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     protected void onDestroy() {
+        if (displayController != null) displayController.release();
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
         ForegroundService.stopSession(this);
@@ -350,6 +355,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     public void onBackPressed() {
+        if (displayController != null && displayController.handleBackPressed()) return;
         if (environment != null) {
             if (!drawerLayout.isDrawerOpen(GravityCompat.START)) {
                 drawerLayout.openDrawer(GravityCompat.START);
@@ -380,6 +386,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 break;
             case R.id.menu_item_active_windows:
                 (new ActiveWindowsDialog(this)).show();
+                drawerLayout.closeDrawers();
+                break;
+            case R.id.menu_item_display_mode:
+                if (displayController != null) displayController.toggleMode();
                 drawerLayout.closeDrawers();
                 break;
             case R.id.menu_item_magnifier:
@@ -428,6 +438,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         return preferences;
     }
 
+    public void exitFromDisplay() {
+        exit();
+    }
+
     private void exit() {
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
@@ -447,6 +461,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         String appVersion = String.valueOf(AppUtils.getVersionCode(this));
         String rfsVersion = String.valueOf(rootFS.getVersion());
         boolean containerDataChanged = false;
+
+        BuiltinAppManager.applyPending(this, container);
 
         boolean wineprefixWasUpdated = WineUtils.isWineprefixWasUpdated(container);
         if (!container.getExtra("appVersion").equals(appVersion) || !container.getExtra("rfsVersion").equals(rfsVersion) || wineprefixWasUpdated) {
@@ -612,6 +628,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         inputControlsView.setXServer(xServer);
         inputControlsView.setVisibility(View.GONE);
         rootView.addView(inputControlsView);
+
+        if (container != null) {
+            displayController = new DisplayController(this, rootView, xServer, xServerView, renderer, touchpadView, inputControlsView, container, winHandler);
+            boolean directLaunch = shortcut != null || getIntent().hasExtra("exec_path");
+            if (directLaunch) {
+                displayController.setInitialShellSuppressed(true);
+                if (container.getDisplayMode() == DisplayMode.MOBILE) displayController.setAutoOpenNextTask(true);
+            }
+        }
 
         if (container != null && container.getHUDMode() != FrameRating.Mode.DISABLED.ordinal()) {
             frameRating = new FrameRating(this);

@@ -1,16 +1,17 @@
 package com.winlator.core;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 
+import com.winlator.R;
 import com.winlator.container.GraphicsDrivers;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
@@ -24,13 +25,15 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
- * 模块市场核心管理：负责模块索引、下载、校验、安装与卸载。
+ * 模块市场核心管理：负责模块索引、下载队列、校验、安装与卸载。
  *
  * 所有内容只保存在 App 私有目录 filesDir/modules 下：
  *   filesDir/modules/catalog.json                     索引缓存
@@ -43,14 +46,41 @@ import java.util.concurrent.Executors;
 public abstract class ModuleManager {
     public static final String CATALOG_URL = "https://raw.githubusercontent.com/Lisir2002/win-runner/main/modules/index.json";
     public static final String ASSET_CATALOG = "modules_catalog.json";
-    private static final String TAG = "WinRunnerModules";
     private static final String USER_AGENT = "WinRunner-ModuleMarket";
+    private static final String PREFS_NAME = "module_market";
+    private static final String PREF_CONCURRENCY = "download_concurrency";
+    private static final int DEFAULT_CONCURRENCY = 3;
+    private static final int MAX_CONCURRENCY = 5;
     private static final int CONNECT_TIMEOUT_MS = 15000;
     private static final int READ_TIMEOUT_MS = 30000;
+    private static final int PROBE_TIMEOUT_MS = 3000;
+    private static final int PROBE_LATCH_MS = 4000;
 
     public static final String CATEGORY_RUNTIME = "runtime";
     public static final String CATEGORY_COMPONENT = "component";
     public static final String CATEGORY_DRIVER = "driver";
+    public static final String CATEGORY_APP = "app";
+
+    public static final String INSTALL_TYPE_PORTABLE = "portable";
+    public static final String INSTALL_TYPE_INSTALLER = "installer";
+
+    /**
+     * 内置下载加速前缀，按备选顺序排列；空串代表 GitHub 直连，作为最后兜底。
+     * 索引中的 mirrors 字段可在运行时追加/前置额外线路，不需要发版即可调整。
+     */
+    private static final String[] DEFAULT_MIRROR_PREFIXES = {
+            "https://gh-proxy.com/",
+            "https://gh-proxy.org/",
+            "https://ghproxy.net/",
+            "https://ghfast.top/",
+            "https://github.moeyy.xyz/",
+            "https://gh.llkk.cc/",
+            ""
+    };
+
+    public enum DownloadState {
+        IDLE, QUEUED, DOWNLOADING, PAUSED, COMPLETED, FAILED
+    }
 
     public static class Module {
         public String id = "";
@@ -61,9 +91,14 @@ public abstract class ModuleManager {
         public String sha256 = "";
         public String url = "";
         public String description = "";
+        public String installType = INSTALL_TYPE_PORTABLE;
+        public String installDir = "";
+        public String executable = "";
+        public String license = "";
         public long size;
         public boolean required;
         public boolean unpack;
+        public boolean experimental;
 
         public static Module fromJson(JSONObject object) {
             Module module = new Module();
@@ -78,13 +113,32 @@ public abstract class ModuleManager {
             module.size = object.optLong("size", 0);
             module.required = object.optBoolean("required", false);
             module.unpack = object.optBoolean("unpack", false);
+            module.installType = normalizeInstallType(object.optString("installType", ""));
+            module.installDir = object.optString("installDir", "");
+            module.executable = object.optString("executable", "");
+            module.license = object.optString("license", "");
+            module.experimental = object.optBoolean("experimental", INSTALL_TYPE_INSTALLER.equals(module.installType));
             return module;
+        }
+
+        public static String normalizeInstallType(String value) {
+            if (value != null && value.trim().equalsIgnoreCase(INSTALL_TYPE_INSTALLER)) return INSTALL_TYPE_INSTALLER;
+            return INSTALL_TYPE_PORTABLE;
+        }
+
+        public boolean isApp() {
+            return CATEGORY_APP.equals(category);
+        }
+
+        public boolean isInstaller() {
+            return INSTALL_TYPE_INSTALLER.equals(installType);
         }
     }
 
     public interface DownloadCallback {
         void onProgress(int percent);
         void onComplete(boolean success, String error);
+        default void onState(DownloadState state) {}
     }
 
     public interface CatalogCallback {
@@ -93,24 +147,47 @@ public abstract class ModuleManager {
 
     private static final Object LOCK = new Object();
     private static ArrayList<Module> memoryCatalog;
-    private static ExecutorService ioExecutor;
+    private static ArrayList<String> memoryCategoryOrder;
+    private static HashMap<String, String> memoryCategoryNames;
+    private static ArrayList<String> mirrorPrefixes;
+    private static ArrayList<String> rankedRoutes;
+
+    private static final Object QUEUE_LOCK = new Object();
+    private static final HashMap<String, DownloadTask> tasks = new HashMap<>();
+    private static final ArrayList<DownloadTask> pending = new ArrayList<>();
+    private static final ArrayList<DownloadTask> active = new ArrayList<>();
+    private static Thread dispatcherThread;
+
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
 
-    private static ExecutorService getExecutor() {
-        synchronized (LOCK) {
-            if (ioExecutor == null) ioExecutor = Executors.newFixedThreadPool(3);
-            return ioExecutor;
-        }
+    private static class DownloadTask {
+        Context context;
+        Module module;
+        DownloadCallback callback;
+        DownloadState state = DownloadState.IDLE;
+        int progress;
+        long downloadedBytes;
+        long totalBytes;
+        long startedAt;
+        volatile boolean paused;
+        volatile boolean cancelled;
+        volatile HttpURLConnection connection;
     }
 
-    private static File getCatalogCacheFile(Context context) {
-        return new File(getModulesDir(context), "catalog.json");
+    // ---------- 目录与索引 ----------
+
+    private static SharedPreferences getPrefs(Context context) {
+        return context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
     public static File getModulesDir(Context context) {
         File dir = new File(context.getFilesDir(), "modules");
         if (!dir.isDirectory()) dir.mkdirs();
         return dir;
+    }
+
+    private static File getCatalogCacheFile(Context context) {
+        return new File(getModulesDir(context), "catalog.json");
     }
 
     private static String readFully(InputStream inputStream) throws IOException {
@@ -128,6 +205,7 @@ public abstract class ModuleManager {
             JSONObject root = new JSONObject(json);
             JSONArray array = root.optJSONArray("modules");
             if (array == null) return null;
+            parseRootExtras(root);
             ArrayList<Module> modules = new ArrayList<>();
             for (int i = 0; i < array.length(); i++) {
                 JSONObject object = array.optJSONObject(i);
@@ -139,6 +217,72 @@ public abstract class ModuleManager {
         }
         catch (Exception e) {
             return null;
+        }
+    }
+
+    /** 解析索引中的分类定义与可选镜像线路，缺失时保留内置默认值。 */
+    private static void parseRootExtras(JSONObject root) {
+        JSONArray categories = root.optJSONArray("categories");
+        LinkedHashMap<String, String> names = new LinkedHashMap<>();
+        ArrayList<String> order = new ArrayList<>();
+        if (categories != null) {
+            for (int i = 0; i < categories.length(); i++) {
+                JSONObject object = categories.optJSONObject(i);
+                if (object == null) continue;
+                String id = object.optString("id");
+                if (id.isEmpty()) continue;
+                order.add(id);
+                names.put(id, object.optString("name", id));
+            }
+        }
+        JSONArray mirrors = root.optJSONArray("mirrors");
+        ArrayList<String> prefixes = new ArrayList<>();
+        if (mirrors != null) {
+            for (int i = 0; i < mirrors.length(); i++) {
+                String prefix = mirrors.optString(i);
+                if (!prefix.isEmpty() && !prefixes.contains(prefix)) prefixes.add(prefix);
+            }
+        }
+        synchronized (LOCK) {
+            memoryCategoryOrder = order;
+            memoryCategoryNames = new HashMap<>(names);
+            mirrorPrefixes = prefixes;
+        }
+    }
+
+    /** 分类顺序：索引 categories 定义优先；未定义时按模块在目录中的首次出现顺序推导。 */
+    public static List<String> getCategoryOrder(Context context) {
+        synchronized (LOCK) {
+            if (memoryCategoryOrder != null && !memoryCategoryOrder.isEmpty()) {
+                return new ArrayList<>(memoryCategoryOrder);
+            }
+            ArrayList<String> order = new ArrayList<>();
+            for (Module module : getCatalog(context)) {
+                if (!order.contains(module.category)) order.add(module.category);
+            }
+            if (order.isEmpty()) order.addAll(java.util.Arrays.asList(CATEGORY_RUNTIME, CATEGORY_COMPONENT, CATEGORY_DRIVER, CATEGORY_APP));
+            return order;
+        }
+    }
+
+    /** 分类显示名：索引定义优先，其次内置中文名映射，最后返回原始 id。 */
+    public static String getCategoryName(Context context, String category) {
+        synchronized (LOCK) {
+            if (memoryCategoryNames != null && memoryCategoryNames.containsKey(category)) {
+                return memoryCategoryNames.get(category);
+            }
+        }
+        switch (category) {
+            case CATEGORY_RUNTIME:
+                return context.getString(R.string.module_category_runtime);
+            case CATEGORY_COMPONENT:
+                return context.getString(R.string.module_category_component);
+            case CATEGORY_DRIVER:
+                return context.getString(R.string.module_category_driver);
+            case CATEGORY_APP:
+                return context.getString(R.string.module_category_app);
+            default:
+                return category;
         }
     }
 
@@ -175,39 +319,128 @@ public abstract class ModuleManager {
     /** 访问 GitHub 刷新索引，成功后写入本地缓存并更新内存目录。 */
     public static ArrayList<Module> refreshCatalogSync(Context context) throws IOException {
         Context appContext = context.getApplicationContext();
-        HttpURLConnection connection = null;
+        String json = fetchCatalogJson();
+        ArrayList<Module> modules = parseCatalog(json);
+        if (modules == null) throw new IOException("索引格式无效");
+        File catalogFile = getCatalogCacheFile(appContext);
+        File tmpFile = new File(catalogFile.getPath() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmpFile)) {
+            out.write(json.getBytes(StandardCharsets.UTF_8));
+        }
+        if (catalogFile.exists()) catalogFile.delete();
+        if (!tmpFile.renameTo(catalogFile)) tmpFile.delete();
+        synchronized (LOCK) {
+            memoryCatalog = modules;
+        }
+        return new ArrayList<>(modules);
+    }
+
+    private static String fetchCatalogJson() throws IOException {
+        List<String> routes = getRankedRoutes(CATALOG_URL);
+        IOException lastError = null;
+        for (String prefix : routes) {
+            HttpURLConnection connection = null;
+            try {
+                connection = (HttpURLConnection) new URL(resolveUrl(CATALOG_URL, prefix)).openConnection();
+                connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                connection.setReadTimeout(READ_TIMEOUT_MS);
+                connection.setInstanceFollowRedirects(true);
+                connection.setRequestProperty("User-Agent", USER_AGENT);
+                connection.setRequestProperty("Cache-Control", "no-cache");
+                int code = connection.getResponseCode();
+                if (code != HttpURLConnection.HTTP_OK) throw new IOException("HTTP " + code);
+                String json = readFully(connection.getInputStream());
+                if (TextUtils.isEmpty(json)) throw new IOException("索引内容为空");
+                return json;
+            }
+            catch (IOException e) {
+                lastError = e;
+            }
+            finally {
+                if (connection != null) connection.disconnect();
+            }
+        }
+        throw lastError != null ? lastError : new IOException("索引请求失败");
+    }
+
+    private static List<String> buildCandidatePrefixes() {
+        ArrayList<String> candidates = new ArrayList<>();
+        synchronized (LOCK) {
+            if (mirrorPrefixes != null) candidates.addAll(mirrorPrefixes);
+        }
+        for (String prefix : DEFAULT_MIRROR_PREFIXES) {
+            if (!candidates.contains(prefix)) candidates.add(prefix);
+        }
+        return candidates;
+    }
+
+    private static String resolveUrl(String originalUrl, String prefix) {
+        return TextUtils.isEmpty(prefix) ? originalUrl : prefix + originalUrl;
+    }
+
+    private static class RouteProbe {
+        final String prefix;
+        final long ttfb;
+
+        RouteProbe(String prefix, long ttfb) {
+            this.prefix = prefix;
+            this.ttfb = ttfb;
+        }
+    }
+
+    /** 并发探测各线路首字节延迟，返回按延迟从低到高排序的前缀列表，失败线路排在末尾。 */
+    private static ArrayList<String> getRankedRoutes(String originalUrl) {
+        synchronized (LOCK) {
+            if (rankedRoutes != null) return new ArrayList<>(rankedRoutes);
+        }
+        List<String> candidates = buildCandidatePrefixes();
+        List<RouteProbe> probes = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch latch = new CountDownLatch(candidates.size());
+        for (String prefix : candidates) {
+            Thread thread = new Thread(() -> {
+                HttpURLConnection connection = null;
+                try {
+                    connection = (HttpURLConnection) new URL(resolveUrl(originalUrl, prefix)).openConnection();
+                    connection.setConnectTimeout(PROBE_TIMEOUT_MS);
+                    connection.setReadTimeout(PROBE_TIMEOUT_MS);
+                    connection.setInstanceFollowRedirects(true);
+                    connection.setRequestProperty("User-Agent", USER_AGENT);
+                    connection.setRequestProperty("Range", "bytes=0-1023");
+                    long start = System.currentTimeMillis();
+                    int code = connection.getResponseCode();
+                    long ttfb = System.currentTimeMillis() - start;
+                    if (code == HttpURLConnection.HTTP_OK || code == HttpURLConnection.HTTP_PARTIAL) {
+                        probes.add(new RouteProbe(prefix, ttfb));
+                    }
+                }
+                catch (Exception ignored) {}
+                finally {
+                    if (connection != null) connection.disconnect();
+                    latch.countDown();
+                }
+            }, "module-route-probe");
+            thread.setDaemon(true);
+            thread.start();
+        }
         try {
-            connection = (HttpURLConnection)new URL(CATALOG_URL).openConnection();
-            connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
-            connection.setReadTimeout(READ_TIMEOUT_MS);
-            connection.setInstanceFollowRedirects(true);
-            connection.setRequestProperty("User-Agent", USER_AGENT);
-            connection.setRequestProperty("Cache-Control", "no-cache");
-            int code = connection.getResponseCode();
-            if (code != HttpURLConnection.HTTP_OK) throw new IOException("HTTP " + code);
-            String json = readFully(connection.getInputStream());
-            ArrayList<Module> modules = parseCatalog(json);
-            if (modules == null) throw new IOException("索引格式无效");
-            File catalogFile = getCatalogCacheFile(appContext);
-            File tmpFile = new File(catalogFile.getPath() + ".tmp");
-            try (FileOutputStream out = new FileOutputStream(tmpFile)) {
-                out.write(json.getBytes(StandardCharsets.UTF_8));
-            }
-            if (catalogFile.exists()) catalogFile.delete();
-            if (!tmpFile.renameTo(catalogFile)) tmpFile.delete();
-            synchronized (LOCK) {
-                memoryCatalog = modules;
-            }
-            return new ArrayList<>(modules);
+            latch.await(PROBE_LATCH_MS, TimeUnit.MILLISECONDS);
         }
-        finally {
-            if (connection != null) connection.disconnect();
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
+        probes.sort((a, b) -> Long.compare(a.ttfb, b.ttfb));
+        ArrayList<String> ranked = new ArrayList<>();
+        for (RouteProbe probe : probes) ranked.add(probe.prefix);
+        for (String prefix : candidates) if (!ranked.contains(prefix)) ranked.add(prefix);
+        synchronized (LOCK) {
+            rankedRoutes = ranked;
+        }
+        return new ArrayList<>(ranked);
     }
 
     public static void refreshCatalog(Context context, CatalogCallback callback) {
         Context appContext = context.getApplicationContext();
-        getExecutor().execute(() -> {
+        new Thread(() -> {
             ArrayList<Module> modules = null;
             String error = null;
             boolean fromNetwork = false;
@@ -224,7 +457,7 @@ public abstract class ModuleManager {
             MAIN_HANDLER.post(() -> {
                 if (callback != null) callback.onResult(result, finalFromNetwork, finalError);
             });
-        });
+        }).start();
     }
 
     public static Module findModule(Context context, String id) {
@@ -234,6 +467,8 @@ public abstract class ModuleManager {
         }
         return null;
     }
+
+    // ---------- 安装状态 ----------
 
     public static File getInstallRoot(Context context, String id) {
         return new File(getModulesDir(context), id);
@@ -254,26 +489,34 @@ public abstract class ModuleManager {
         return file.isFile() && file.length() > 0;
     }
 
+    /** 暂存目录与分片文件不计入已安装状态，避免未完成的下载干扰版本识别。 */
+    private static boolean isStagingName(String name) {
+        return name != null && (name.startsWith(".") || name.endsWith(".part"));
+    }
+
     /** 模块在磁盘上存在任一可用版本即视为已安装。 */
     public static boolean isInstalled(Context context, String id) {
         Module module = findModule(context, id);
         if (module != null) {
-            File root = getInstallRoot(context, id);
-            File current = new File(root, module.version);
+            File current = getInstallDir(context, module);
             if (isInstallDirValid(current, module)) return true;
         }
         File root = getInstallRoot(context, id);
         File[] dirs = root.listFiles();
         if (dirs == null) return false;
         for (File dir : dirs) {
-            if (!dir.isDirectory()) continue;
+            if (!dir.isDirectory() || isStagingName(dir.getName())) continue;
             String[] names = dir.list();
-            if (names != null && names.length > 0) return true;
+            if (names != null) {
+                for (String name : names) {
+                    if (!isStagingName(name)) return true;
+                }
+            }
         }
         return false;
     }
 
-    /** 返回已安装的版本号；未安装返回 null。优先返回与目录版本一致的目录名。 */
+    /** 返回已安装的版本号；未安装返回 null。 */
     public static String getInstalledVersion(Context context, String id) {
         Module module = findModule(context, id);
         File root = getInstallRoot(context, id);
@@ -285,10 +528,19 @@ public abstract class ModuleManager {
         if (dirs == null) return null;
         String version = null;
         for (File dir : dirs) {
-            if (!dir.isDirectory()) continue;
+            if (!dir.isDirectory() || isStagingName(dir.getName())) continue;
             String[] names = dir.list();
-            if (names == null || names.length == 0) continue;
-            version = dir.getName();
+            if (names == null) {
+                continue;
+            }
+            boolean hasContent = false;
+            for (String name : names) {
+                if (!isStagingName(name)) {
+                    hasContent = true;
+                    break;
+                }
+            }
+            if (hasContent) version = dir.getName();
         }
         return version;
     }
@@ -303,7 +555,7 @@ public abstract class ModuleManager {
         File[] dirs = getInstallRoot(context, id).listFiles();
         if (dirs != null) {
             for (File dir : dirs) {
-                if (dir.isDirectory()) candidates.add(new File(dir, module.fileName));
+                if (!isStagingName(dir.getName())) candidates.add(new File(dir, module.fileName));
             }
         }
         for (File file : candidates) {
@@ -312,19 +564,21 @@ public abstract class ModuleManager {
         return null;
     }
 
-    /** 获取已安装模块的解包目录（仅 unpack=true 的模块，如 cnc-ddraw）。 */
+    /** 获取已安装模块的解包目录（仅 unpack=true 的模块，如 cnc-ddraw 或绿色应用）。 */
     public static File getModuleContentDir(Context context, String id) {
         Module module = findModule(context, id);
         if (module == null) return null;
+        File preferred = new File(getInstallDir(context, module), "content");
+        if (preferred.isDirectory()) return preferred;
         File[] dirs = getInstallRoot(context, id).listFiles();
         if (dirs != null) {
             for (File dir : dirs) {
+                if (isStagingName(dir.getName())) continue;
                 File contentDir = new File(dir, "content");
                 if (contentDir.isDirectory()) return contentDir;
             }
         }
-        File preferred = new File(getInstallDir(context, module), "content");
-        return preferred.isDirectory() ? preferred : null;
+        return null;
     }
 
     public static String getRecommendedDriverModuleId(Context context) {
@@ -346,6 +600,8 @@ public abstract class ModuleManager {
         }
         return missing;
     }
+
+    // ---------- 路径映射 ----------
 
     /** 把代码里的旧资源路径映射为模块 id，未迁移到模块市场的资源返回 null。 */
     public static String moduleIdForAssetPath(String assetPath) {
@@ -380,6 +636,375 @@ public abstract class ModuleManager {
         return null;
     }
 
+    // ---------- 下载队列 ----------
+
+    public static int getConcurrency(Context context) {
+        int value = getPrefs(context).getInt(PREF_CONCURRENCY, DEFAULT_CONCURRENCY);
+        return Math.max(1, Math.min(MAX_CONCURRENCY, value));
+    }
+
+    public static void setConcurrency(Context context, int concurrency) {
+        int value = Math.max(1, Math.min(MAX_CONCURRENCY, concurrency));
+        getPrefs(context).edit().putInt(PREF_CONCURRENCY, value).apply();
+    }
+
+    public static DownloadState getState(String id) {
+        synchronized (QUEUE_LOCK) {
+            DownloadTask task = tasks.get(id);
+            return task == null ? DownloadState.IDLE : task.state;
+        }
+    }
+
+    public static int getActiveCount() {
+        synchronized (QUEUE_LOCK) {
+            return active.size();
+        }
+    }
+
+    public static int getQueuedCount() {
+        synchronized (QUEUE_LOCK) {
+            return pending.size();
+        }
+    }
+
+    private static File installDirFor(DownloadTask task) {
+        return new File(getInstallRoot(task.context, task.module.id), task.module.version);
+    }
+
+    /** 下载与解包的暂存目录，与正式安装目录同级；校验通过前不改动正式目录。 */
+    private static File stagingDirFor(DownloadTask task) {
+        return new File(getInstallRoot(task.context, task.module.id), ".staging-" + task.module.version);
+    }
+
+    private static File partFile(DownloadTask task) {
+        return new File(stagingDirFor(task), task.module.fileName + ".part");
+    }
+
+    private static File stagedPackageFile(DownloadTask task) {
+        return new File(stagingDirFor(task), task.module.fileName);
+    }
+
+    /** 校验暂存目录内的包体或解包内容是否完整可用。 */
+    private static boolean stagingContentValid(File stagingDir, Module module) {
+        if (module.unpack) {
+            File contentDir = new File(stagingDir, "content");
+            String[] names = contentDir.list();
+            return contentDir.isDirectory() && names != null && names.length > 0;
+        }
+        File packageFile = new File(stagingDir, module.fileName);
+        return packageFile.isFile() && packageFile.length() > 0;
+    }
+
+    public static void downloadModule(Context context, Module module, DownloadCallback callback) {
+        enqueueDownload(context, module, callback);
+    }
+
+    public static void enqueueDownload(Context context, Module module, DownloadCallback callback) {
+        if (context == null || module == null || TextUtils.isEmpty(module.id)) return;
+        synchronized (QUEUE_LOCK) {
+            DownloadTask task = tasks.get(module.id);
+            if (task == null) {
+                task = new DownloadTask();
+                task.module = module;
+                tasks.put(module.id, task);
+            }
+            task.context = context.getApplicationContext();
+            task.callback = callback;
+            if (task.state == DownloadState.DOWNLOADING || task.state == DownloadState.QUEUED) return;
+            pending.remove(task);
+            pending.add(task);
+            task.state = DownloadState.QUEUED;
+            ensureDispatcherLocked();
+        }
+    }
+
+    public static void resume(String id) {
+        synchronized (QUEUE_LOCK) {
+            DownloadTask task = tasks.get(id);
+            if (task == null) return;
+            task.paused = false;
+            task.cancelled = false;
+            pending.remove(task);
+            if (!active.contains(task)) {
+                pending.add(task);
+                task.state = DownloadState.QUEUED;
+            }
+            ensureDispatcherLocked();
+        }
+    }
+
+    public static void pause(String id) {
+        synchronized (QUEUE_LOCK) {
+            DownloadTask task = tasks.get(id);
+            if (task == null) return;
+            task.paused = true;
+            if (task.connection != null) task.connection.disconnect();
+        }
+    }
+
+    public static void cancel(String id) {
+        synchronized (QUEUE_LOCK) {
+            DownloadTask task = tasks.get(id);
+            if (task == null) return;
+            task.cancelled = true;
+            pending.remove(task);
+            if (task.connection != null) task.connection.disconnect();
+        }
+    }
+
+    /**
+     * 把指定模块提到最前：槽位已满时按优先级挤掉一个正在下载的任务。
+     * 优先级评分：必备模块 2 分，可选模块 1 分；同分时优先挤掉更早开始的任务。
+     */
+    public static void prioritize(Context context, String id) {
+        synchronized (QUEUE_LOCK) {
+            DownloadTask task = tasks.get(id);
+            if (task == null || active.contains(task)) return;
+            pending.remove(task);
+
+            if (active.size() < getConcurrency(context)) {
+                pending.add(0, task);
+                task.state = DownloadState.QUEUED;
+                return;
+            }
+
+            DownloadTask victim = pickVictim();
+            if (victim != null) {
+                active.remove(victim);
+                pending.add(0, victim);
+                victim.paused = true;
+                victim.cancelled = false;
+                if (victim.connection != null) victim.connection.disconnect();
+                victim.state = DownloadState.QUEUED;
+            }
+            pending.add(0, task);
+            task.state = DownloadState.QUEUED;
+            ensureDispatcherLocked();
+        }
+    }
+
+    private static DownloadTask pickVictim() {
+        DownloadTask victim = null;
+        for (DownloadTask task : active) {
+            int score = priorityScore(task);
+            if (victim == null || score < priorityScore(victim) ||
+                (score == priorityScore(victim) && task.startedAt < victim.startedAt)) {
+                victim = task;
+            }
+        }
+        return victim;
+    }
+
+    private static int priorityScore(DownloadTask task) {
+        return task.module.required ? 2 : 1;
+    }
+
+    private static void ensureDispatcherLocked() {
+        if (dispatcherThread == null || !dispatcherThread.isAlive()) {
+            dispatcherThread = new Thread(ModuleManager::dispatchLoop, "module-download-dispatcher");
+            dispatcherThread.start();
+        }
+    }
+
+    private static void dispatchLoop() {
+        while (true) {
+            synchronized (QUEUE_LOCK) {
+                active.removeIf((task) -> task.state == DownloadState.COMPLETED ||
+                        task.state == DownloadState.FAILED || task.state == DownloadState.IDLE || task.state == DownloadState.PAUSED);
+                Context context = active.isEmpty() ? (pending.isEmpty() ? null : pending.get(0).context) : active.get(0).context;
+                while (context != null && active.size() < getConcurrency(context) && !pending.isEmpty()) {
+                    DownloadTask task = pending.remove(0);
+                    if (task.state == DownloadState.QUEUED || task.state == DownloadState.PAUSED || task.state == DownloadState.FAILED) {
+                        task.state = DownloadState.DOWNLOADING;
+                        active.add(task);
+                        startWorker(task);
+                    }
+                }
+            }
+            try {
+                Thread.sleep(250);
+            }
+            catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
+    private static void startWorker(DownloadTask task) {
+        task.startedAt = System.currentTimeMillis();
+        task.paused = false;
+        task.cancelled = false;
+        Thread worker = new Thread(() -> runWorker(task), "module-download-" + task.module.id);
+        worker.start();
+    }
+
+    private static void runWorker(DownloadTask task) {
+        Module module = task.module;
+        File installDir = installDirFor(task);
+        File stagingDir = stagingDirFor(task);
+        File part = partFile(task);
+        FileOutputStream out = null;
+        List<String> routes = getRankedRoutes(module.url);
+        IOException lastError = null;
+
+        try {
+            if (stagingDir.isDirectory() && !part.exists()) deleteRecursively(stagingDir);
+            if (!stagingDir.isDirectory() && !stagingDir.mkdirs()) throw new IOException("无法创建模块目录");
+
+            for (String route : routes) {
+                if (task.cancelled || task.paused) break;
+                long existing = part.exists() ? part.length() : 0;
+                HttpURLConnection connection = null;
+                try {
+                    connection = (HttpURLConnection) new URL(resolveUrl(module.url, route)).openConnection();
+                    connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                    connection.setReadTimeout(READ_TIMEOUT_MS);
+                    connection.setInstanceFollowRedirects(true);
+                    connection.setRequestProperty("User-Agent", USER_AGENT);
+                    if (existing > 0) connection.setRequestProperty("Range", "bytes=" + existing + "-");
+
+                    int code = connection.getResponseCode();
+                    if (code == HttpURLConnection.HTTP_OK && existing > 0) {
+                        existing = 0;
+                        deleteRecursively(part);
+                    }
+                    if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
+                        throw new IOException("HTTP " + code);
+                    }
+                    task.connection = connection;
+                    out = new FileOutputStream(part, existing > 0);
+                    long remaining = connection.getContentLengthLong();
+                    long total = module.size > 0 ? module.size : (existing + Math.max(remaining, 0));
+                    task.totalBytes = total;
+                    long downloaded = existing;
+
+                    byte[] buffer = new byte[64 * 1024];
+                    int read;
+                    InputStream inStream = connection.getInputStream();
+                    while ((read = inStream.read(buffer)) != -1) {
+                        if (task.cancelled || task.paused) break;
+                        out.write(buffer, 0, read);
+                        downloaded += read;
+                        task.downloadedBytes = downloaded;
+                        task.progress = total > 0 ? (int)Math.min(100, downloaded * 100L / total) : 0;
+                        final int progress = task.progress;
+                        notifyCallback(task, () -> {
+                            if (task.callback != null) task.callback.onProgress(progress);
+                        });
+                    }
+                    out.flush();
+                    lastError = null;
+                    break;
+                }
+                catch (IOException e) {
+                    lastError = e;
+                    if (out != null) {
+                        try { out.close(); } catch (IOException ignored) {}
+                        out = null;
+                    }
+                    task.connection = null;
+                }
+                finally {
+                    if (connection != null) connection.disconnect();
+                }
+            }
+            if (lastError != null) throw lastError;
+
+            if (task.cancelled) {
+                deleteRecursively(stagingDir);
+                task.state = DownloadState.IDLE;
+                notifyComplete(task, false, "已取消");
+            }
+            else if (task.paused) {
+                task.state = DownloadState.PAUSED;
+                notifyState(task, DownloadState.PAUSED);
+            }
+            else {
+                if (!TextUtils.isEmpty(module.sha256)) {
+                    String actual = sha256(part);
+                    if (actual == null || !actual.equalsIgnoreCase(module.sha256)) throw new IOException("SHA-256 校验失败");
+                }
+
+                File stagedPackage = stagedPackageFile(task);
+                if (!part.renameTo(stagedPackage)) throw new IOException("无法保存模块文件");
+                if (module.unpack) {
+                    File stagedContent = new File(stagingDir, "content");
+                    if (!extractPackage(stagedPackage, stagedContent)) throw new IOException("模块解包失败");
+                }
+                if (!stagingContentValid(stagingDir, module)) throw new IOException("模块内容校验失败");
+
+                // 暂存内容校验通过后再替换正式目录；同级目录改名在同一文件系统内完成。
+                if (installDir.exists()) deleteRecursively(installDir);
+                if (!stagingDir.renameTo(installDir)) throw new IOException("模块安装目录替换失败");
+
+                File moduleRoot = getInstallRoot(task.context, module.id);
+                File[] dirs = moduleRoot.listFiles();
+                if (dirs != null) {
+                    for (File dir : dirs) {
+                        if (dir.isDirectory() && !dir.equals(installDir)) deleteRecursively(dir);
+                    }
+                }
+                task.state = DownloadState.COMPLETED;
+                notifyState(task, DownloadState.COMPLETED);
+                notifyComplete(task, true, null);
+            }
+        }
+        catch (Exception e) {
+            if (task.cancelled) {
+                deleteRecursively(stagingDir);
+                task.state = DownloadState.IDLE;
+                notifyComplete(task, false, "已取消");
+            }
+            else if (task.paused) {
+                task.state = DownloadState.PAUSED;
+                notifyState(task, DownloadState.PAUSED);
+            }
+            else {
+                deleteRecursively(stagingDir);
+                task.state = DownloadState.FAILED;
+                notifyComplete(task, false, e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+            }
+        }
+        finally {
+            try {
+                if (out != null) out.close();
+            }
+            catch (IOException ignored) {}
+            if (task.connection != null) task.connection.disconnect();
+            synchronized (QUEUE_LOCK) {
+                active.remove(task);
+            }
+        }
+    }
+
+    private static void notifyCallback(DownloadTask task, Runnable runnable) {
+        MAIN_HANDLER.post(() -> {
+            if (task.callback != null) runnable.run();
+        });
+    }
+
+    private static void notifyState(DownloadTask task, DownloadState state) {
+        MAIN_HANDLER.post(() -> {
+            if (task.callback != null) task.callback.onState(state);
+        });
+    }
+
+    private static void notifyComplete(DownloadTask task, boolean success, String error) {
+        MAIN_HANDLER.post(() -> {
+            if (task.callback != null) task.callback.onComplete(success, error);
+        });
+    }
+
+    private static boolean extractPackage(File packageFile, File contentDir) {
+        deleteRecursively(contentDir);
+        if (!contentDir.mkdirs()) return false;
+        boolean success = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, packageFile, contentDir);
+        if (!success) deleteRecursively(contentDir);
+        return success;
+    }
+
+    // ---------- 卸载与工具 ----------
+
     private static void deleteRecursively(File file) {
         if (file == null || !file.exists()) return;
         if (file.isDirectory()) {
@@ -391,8 +1016,17 @@ public abstract class ModuleManager {
         file.delete();
     }
 
-    /** 卸载模块：删除该模块在私有目录下的全部版本与内容。 */
+    /** 卸载模块：取消下载任务并删除该模块在私有目录下的全部版本与内容。 */
     public static boolean removeModule(Context context, String id) {
+        synchronized (QUEUE_LOCK) {
+            DownloadTask task = tasks.remove(id);
+            if (task != null) {
+                task.cancelled = true;
+                pending.remove(task);
+                active.remove(task);
+                if (task.connection != null) task.connection.disconnect();
+            }
+        }
         File root = getInstallRoot(context.getApplicationContext(), id);
         if (!root.exists()) return true;
         deleteRecursively(root);
@@ -439,115 +1073,4 @@ public abstract class ModuleManager {
         }
     }
 
-    private static boolean extractPackage(Context context, Module module, File packageFile, File contentDir) {
-        deleteRecursively(contentDir);
-        if (!contentDir.mkdirs()) return false;
-        boolean success = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, packageFile, contentDir);
-        if (!success) deleteRecursively(contentDir);
-        return success;
-    }
-
-    /**
-     * 异步下载并安装模块：下载到 .part 临时文件 -> 校验 SHA-256 -> 原子重命名 -> 必要时解包。
-     * 回调统一在主线程触发。
-     */
-    public static void downloadModule(Context context, Module module, DownloadCallback callback) {
-        Context appContext = context.getApplicationContext();
-        getExecutor().execute(() -> {
-            File installDir = null;
-            File partFile = null;
-            try {
-                if (module.url == null || module.url.isEmpty()) throw new IOException("模块地址为空");
-                installDir = new File(getInstallRoot(appContext, module.id), module.version);
-                if (!installDir.isDirectory() && !installDir.mkdirs()) throw new IOException("无法创建模块目录");
-                File targetFile = new File(installDir, module.fileName);
-                partFile = new File(installDir, module.fileName + ".part");
-                if (partFile.exists()) partFile.delete();
-
-                HttpURLConnection connection = (HttpURLConnection)new URL(module.url).openConnection();
-                connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
-                connection.setReadTimeout(READ_TIMEOUT_MS);
-                connection.setInstanceFollowRedirects(true);
-                connection.setRequestProperty("User-Agent", USER_AGENT);
-                try {
-                    int code = connection.getResponseCode();
-                    if (code != HttpURLConnection.HTTP_OK) throw new IOException("HTTP " + code);
-                    long total = connection.getContentLengthLong();
-                    if (total <= 0) total = module.size;
-                    long downloaded = 0;
-                    long lastPercent = -1;
-                    try (InputStream in = new BufferedInputStream(connection.getInputStream(), 64 * 1024);
-                         FileOutputStream out = new FileOutputStream(partFile)) {
-                        byte[] buffer = new byte[64 * 1024];
-                        int read;
-                        while ((read = in.read(buffer)) != -1) {
-                            out.write(buffer, 0, read);
-                            downloaded += read;
-                            if (total > 0) {
-                                int percent = (int)Math.min(100, (downloaded * 100L) / total);
-                                if (percent != lastPercent) {
-                                    lastPercent = percent;
-                                    final int progress = percent;
-                                    MAIN_HANDLER.post(() -> {
-                                        if (callback != null) callback.onProgress(progress);
-                                    });
-                                }
-                            }
-                        }
-                        out.flush();
-                    }
-                    if (total > 0 && downloaded != total && module.size > 0 && downloaded != module.size) {
-                        // 服务器未返回 Content-Length 时 total 取的是目录 size，只做宽松判断，最终以 SHA-256 为准
-                    }
-                }
-                finally {
-                    connection.disconnect();
-                }
-
-                if (!TextUtils.isEmpty(module.sha256)) {
-                    String actual = sha256(partFile);
-                    if (actual == null || !actual.equalsIgnoreCase(module.sha256)) {
-                        throw new IOException("SHA-256 校验失败");
-                    }
-                }
-
-                if (targetFile.exists()) targetFile.delete();
-                if (!partFile.renameTo(targetFile)) throw new IOException("无法保存模块文件");
-                partFile = null;
-
-                if (module.unpack) {
-                    File contentDir = new File(installDir, "content");
-                    if (!extractPackage(appContext, module, targetFile, contentDir)) throw new IOException("模块解包失败");
-                }
-
-                // 清理该模块的旧版本目录，保证磁盘上只保留当前版本
-                File moduleRoot = getInstallRoot(appContext, module.id);
-                File[] dirs = moduleRoot.listFiles();
-                if (dirs != null) {
-                    for (File dir : dirs) {
-                        if (dir.isDirectory() && !dir.equals(installDir)) deleteRecursively(dir);
-                    }
-                }
-
-                MAIN_HANDLER.post(() -> {
-                    if (callback != null) callback.onComplete(true, null);
-                });
-            }
-            catch (Exception e) {
-                if (partFile != null && partFile.exists()) partFile.delete();
-                if (installDir != null && installDir.isDirectory()) {
-                    File[] children = installDir.listFiles();
-                    if (children == null || children.length == 0) installDir.delete();
-                }
-                final String message = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-                MAIN_HANDLER.post(() -> {
-                    if (callback != null) callback.onComplete(false, message);
-                });
-            }
-        });
-    }
-
-    public static List<String> getCategoryOrder() {
-        return Collections.unmodifiableList(java.util.Arrays.asList(CATEGORY_RUNTIME, CATEGORY_COMPONENT, CATEGORY_DRIVER));
-    }
 }

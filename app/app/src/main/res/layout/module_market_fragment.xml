@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
@@ -39,6 +40,19 @@
         </LinearLayout>
 
         <Button
+            android:id="@+id/BTConcurrency"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginRight="6dp"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:textSize="12sp" />
+
+        <Button
             android:id="@+id/BTRefresh"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -49,6 +63,48 @@
             android:paddingTop="6dp"
             android:paddingBottom="6dp"
             android:text="@string/module_refresh"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <com.google.android.material.tabs.TabLayout
+        android:id="@+id/TabLayout"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        app:tabGravity="center"
+        app:tabMode="auto">
+
+        <com.google.android.material.tabs.TabItem
+            android:id="@+id/TabAll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/module_tab_all" />
+
+        <com.google.android.material.tabs.TabItem
+            android:id="@+id/TabInstalled"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/module_tab_installed" />
+    </com.google.android.material.tabs.TabLayout>
+
+    <LinearLayout
+        android:id="@+id/LLUpdateAll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:gravity="end"
+        android:visibility="gone">
+
+        <Button
+            android:id="@+id/BTUpdateAll"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
             android:textSize="12sp" />
     </LinearLayout>
 
@@ -69,4 +125,15 @@
         android:layout_marginTop="6dp"
         android:clipToPadding="false"
         android:paddingBottom="12dp" />
+
+    <TextView
+        android:id="@+id/TVMarketEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:text="@string/module_installed_empty"
+        android:textColor="?attr/colorSecondaryText"
+        android:textSize="14sp"
+        android:visibility="gone" />
 </LinearLayout>

@@ -7,6 +7,7 @@ import com.winlator.core.FileUtils;
 import com.winlator.core.KeyValueSet;
 import com.winlator.core.WineInfo;
 import com.winlator.core.WineThemeManager;
+import com.winlator.display.DisplayMode;
 import com.winlator.widget.FrameRating;
 import com.winlator.xenvironment.RootFS;
 
@@ -249,6 +250,14 @@ public class Container {
 
     public File getIconsDir(int size) {
         return new File(rootDir, ".local/share/icons/hicolor/"+size+"x"+size+"/apps/");
+    }
+
+    public DisplayMode getDisplayMode() {
+        return DisplayMode.parse(getExtra("displayMode", DisplayMode.DESKTOP.id));
+    }
+
+    public void setDisplayMode(DisplayMode mode) {
+        putExtra("displayMode", (mode != null ? mode : DisplayMode.DESKTOP).id);
     }
 
     public String getDesktopTheme() {
