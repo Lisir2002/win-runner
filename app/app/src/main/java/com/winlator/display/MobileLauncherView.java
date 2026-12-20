@@ -14,13 +14,12 @@ import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
-import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.winlator.R;
@@ -135,7 +134,7 @@ public class MobileLauncherView extends LinearLayout {
 
         FrameLayout content = new FrameLayout(controller.getActivity());
         recyclerView = new RecyclerView(controller.getActivity());
-        recyclerView.setLayoutManager(new GridLayoutManager(controller.getActivity(), 4));
+        recyclerView.setLayoutManager(new LinearLayoutManager(controller.getActivity()));
         recyclerView.setBackgroundColor(Color.TRANSPARENT);
         recyclerView.setPadding(pad, pad, pad, pad);
         recyclerView.setClipToPadding(false);
@@ -180,119 +179,175 @@ public class MobileLauncherView extends LinearLayout {
 
     public void refresh() {
         AppDirectory directory = controller.getDirectory();
-        ArrayList<AppDescriptor> apps = new ArrayList<>();
+        ArrayList<Entry> entries = new ArrayList<>();
         switch (currentCategory) {
             case SYSTEM:
-                apps.addAll(directory.getSystemApps());
+                addSection(entries, R.string.tab_system, filter(directory.getSystemApps()));
                 break;
             case EXTERNAL:
-                apps.addAll(directory.getExternalApps());
+                addSection(entries, R.string.tab_external, filter(directory.getExternalApps()));
                 break;
             case RECENT:
-                apps.addAll(directory.getRecentApps());
+                addSection(entries, R.string.tab_recent, filter(directory.getRecentApps()));
                 break;
             case FAVORITES:
-                apps.addAll(directory.getFavoriteApps());
+                addSection(entries, R.string.tab_favorites, filter(directory.getFavoriteApps()));
                 break;
             case ALL:
             default:
-                apps.addAll(directory.getSystemApps());
-                apps.addAll(directory.getExternalApps());
+                addSection(entries, R.string.tab_system, filter(directory.getSystemApps()));
+                addSection(entries, R.string.tab_external, filter(directory.getExternalApps()));
                 break;
         }
-        if (!searchQuery.isEmpty()) {
-            ArrayList<AppDescriptor> filtered = new ArrayList<>();
-            for (AppDescriptor app : apps) {
-                if (app.name.toLowerCase(Locale.ROOT).contains(searchQuery) || app.appId.toLowerCase(Locale.ROOT).contains(searchQuery)) {
-                    filtered.add(app);
-                }
+        adapter.setEntries(entries);
+        emptyView.setVisibility(entries.isEmpty() ? VISIBLE : GONE);
+        recyclerView.setVisibility(entries.isEmpty() ? GONE : VISIBLE);
+    }
+
+    private List<AppDescriptor> filter(List<AppDescriptor> apps) {
+        ArrayList<AppDescriptor> result = new ArrayList<>();
+        if (apps == null) return result;
+        for (AppDescriptor app : apps) {
+            if (searchQuery.isEmpty() || app.name.toLowerCase(Locale.ROOT).contains(searchQuery)
+                    || app.appId.toLowerCase(Locale.ROOT).contains(searchQuery)) {
+                result.add(app);
             }
-            apps = filtered;
         }
-        adapter.setApps(apps);
-        emptyView.setVisibility(apps.isEmpty() ? VISIBLE : GONE);
-        recyclerView.setVisibility(apps.isEmpty() ? GONE : VISIBLE);
+        return result;
+    }
+
+    private void addSection(ArrayList<Entry> entries, int titleRes, List<AppDescriptor> apps) {
+        if (apps == null || apps.isEmpty()) return;
+        entries.add(Entry.header(controller.getActivity().getString(titleRes)));
+        for (AppDescriptor app : apps) entries.add(Entry.app(app));
+    }
+
+    private int categoryLabelRes(AppDescriptor app) {
+        if (app.isSystem()) return R.string.tab_system;
+        if (app.isBuiltin()) return R.string.builtin_apps;
+        return R.string.tab_external;
+    }
+
+    private static class Entry {
+        final boolean header;
+        final String title;
+        final AppDescriptor app;
+
+        private Entry(boolean header, String title, AppDescriptor app) {
+            this.header = header;
+            this.title = title;
+            this.app = app;
+        }
+
+        static Entry header(String title) {
+            return new Entry(true, title, null);
+        }
+
+        static Entry app(AppDescriptor app) {
+            return new Entry(false, null, app);
+        }
     }
 
     private class AppAdapter extends RecyclerView.Adapter<AppAdapter.ViewHolder> {
-        private final ArrayList<AppDescriptor> items = new ArrayList<>();
+        private final ArrayList<Entry> entries = new ArrayList<>();
 
-        void setApps(List<AppDescriptor> apps) {
-            items.clear();
-            if (apps != null) items.addAll(apps);
+        void setEntries(List<Entry> items) {
+            entries.clear();
+            if (items != null) entries.addAll(items);
             notifyDataSetChanged();
+        }
+
+        @Override
+        public int getItemViewType(int position) {
+            return entries.get(position).header ? 0 : 1;
         }
 
         @NonNull
         @Override
         public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            if (viewType == 0) {
+                TextView section = new TextView(controller.getActivity());
+                section.setTextColor(0xFF90CAF9);
+                section.setTextSize(12);
+                section.setTypeface(Typeface.DEFAULT_BOLD);
+                section.setPadding((int)UnitUtils.dpToPx(6), (int)UnitUtils.dpToPx(12), (int)UnitUtils.dpToPx(6), (int)UnitUtils.dpToPx(6));
+                RecyclerView.LayoutParams sectionParams = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                section.setLayoutParams(sectionParams);
+                return new ViewHolder(section, true);
+            }
+
             LinearLayout card = new LinearLayout(controller.getActivity());
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setGravity(Gravity.CENTER_HORIZONTAL);
-            int pad = (int)UnitUtils.dpToPx(8);
-            card.setPadding(pad, pad, pad, pad);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setClickable(true);
+            card.setBackgroundResource(R.drawable.app_icon_cell_background);
             GradientDrawable background = new GradientDrawable();
             background.setColor(0xFF1E242B);
-            background.setCornerRadius(UnitUtils.dpToPx(10));
+            background.setCornerRadius(UnitUtils.dpToPx(12));
             card.setBackground(background);
 
-            FrameLayout imageWrap = new FrameLayout(controller.getActivity());
-            int imageSize = (int)UnitUtils.dpToPx(72);
-            card.addView(imageWrap, new LinearLayout.LayoutParams(imageSize, imageSize));
+            AppIconView icon = new AppIconView(controller.getActivity());
+            card.addView(icon, new LinearLayout.LayoutParams((int)UnitUtils.dpToPx(40), (int)UnitUtils.dpToPx(40)));
 
-            ImageView image = new ImageView(controller.getActivity());
-            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            imageWrap.addView(image, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-            ImageView badge = new ImageView(controller.getActivity());
-            badge.setImageResource(R.drawable.icon_container);
-            badge.setVisibility(GONE);
-
+            LinearLayout textWrap = new LinearLayout(controller.getActivity());
+            textWrap.setOrientation(LinearLayout.VERTICAL);
+            textWrap.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             TextView name = new TextView(controller.getActivity());
             name.setTextColor(Color.WHITE);
-            name.setTextSize(12);
-            name.setGravity(Gravity.CENTER);
-            name.setMaxLines(2);
+            name.setTextSize(14);
+            name.setMaxLines(1);
             name.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            nameParams.topMargin = (int)UnitUtils.dpToPx(6);
-            card.addView(name, nameParams);
+            TextView subtitle = new TextView(controller.getActivity());
+            subtitle.setTextColor(0xFFB0BEC5);
+            subtitle.setTextSize(11);
+            LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            subtitleParams.topMargin = (int)UnitUtils.dpToPx(2);
+            textWrap.addView(name);
+            textWrap.addView(subtitle, subtitleParams);
+            card.addView(textWrap, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
-            TextView badgeText = new TextView(controller.getActivity());
-            badgeText.setText(R.string.task_running);
-            badgeText.setTextColor(0xFF81C784);
-            badgeText.setTextSize(10);
-            badgeText.setGravity(Gravity.CENTER);
-            card.addView(badgeText);
+            TextView status = new TextView(controller.getActivity());
+            status.setTextSize(11);
+            status.setGravity(Gravity.CENTER);
+            card.addView(status, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            RecyclerView.LayoutParams layoutParams = new RecyclerView.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            int margin = (int)UnitUtils.dpToPx(4);
-            layoutParams.setMargins(margin, margin, margin, margin);
+            RecyclerView.LayoutParams layoutParams = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            int margin = (int)UnitUtils.dpToPx(6);
+            layoutParams.setMargins(0, margin, 0, margin);
             card.setLayoutParams(layoutParams);
-
-            ViewHolder holder = new ViewHolder(card, image, badge, name, badgeText);
-            return holder;
+            return new ViewHolder(card, false, icon, name, subtitle, status);
         }
 
         @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
-            final AppDescriptor app = items.get(position);
+            Entry entry = entries.get(position);
+            if (entry.header) {
+                holder.sectionTitle.setText(entry.title);
+                return;
+            }
+            final AppDescriptor app = entry.app;
             final AppTask task = controller.getTaskManager().getTaskByAppId(app.appId);
             boolean running = task != null && task.state != AppTask.State.STOPPED;
             Bitmap preview = task != null ? task.preview : null;
-            if (preview != null) {
-                holder.image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                holder.image.setImageBitmap(preview);
+
+            holder.icon.setApp(app, controller.getDirectory(), 40, true);
+            if (preview != null) holder.icon.setPreview(preview);
+            holder.name.setText(app.name);
+            holder.subtitle.setText(categoryLabelRes(app) == R.string.builtin_apps
+                    ? controller.getActivity().getString(R.string.builtin_apps)
+                    : controller.getActivity().getString(categoryLabelRes(app)));
+
+            if (running) {
+                holder.status.setText(R.string.task_running);
+                holder.status.setTextColor(0xFF81C784);
+            }
+            else if (app.isNativePageAvailable()) {
+                holder.status.setText(R.string.tab_system);
+                holder.status.setTextColor(0xFF90CAF9);
             }
             else {
-                holder.image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-                holder.image.setImageResource(app.iconResId != 0 ? app.iconResId : R.drawable.icon_shortcut);
-            }
-            holder.name.setText(app.name);
-            holder.badgeText.setVisibility(running ? VISIBLE : GONE);
-            if (app.isNativePageAvailable()) {
-                holder.badgeText.setTextColor(0xFF81C784);
+                holder.status.setText("");
+                holder.status.setTextColor(Color.TRANSPARENT);
             }
 
             holder.itemView.setOnClickListener(v -> controller.launchApp(app));
@@ -322,21 +377,35 @@ public class MobileLauncherView extends LinearLayout {
 
         @Override
         public int getItemCount() {
-            return items.size();
+            return entries.size();
         }
 
         class ViewHolder extends RecyclerView.ViewHolder {
-            final ImageView image;
-            final ImageView badge;
+            final boolean header;
+            final TextView sectionTitle;
+            final AppIconView icon;
             final TextView name;
-            final TextView badgeText;
+            final TextView subtitle;
+            final TextView status;
 
-            ViewHolder(View itemView, ImageView image, ImageView badge, TextView name, TextView badgeText) {
+            ViewHolder(View itemView, boolean header) {
                 super(itemView);
-                this.image = image;
-                this.badge = badge;
+                this.header = header;
+                this.sectionTitle = (TextView) itemView;
+                this.icon = null;
+                this.name = null;
+                this.subtitle = null;
+                this.status = null;
+            }
+
+            ViewHolder(View itemView, boolean header, AppIconView icon, TextView name, TextView subtitle, TextView status) {
+                super(itemView);
+                this.header = header;
+                this.sectionTitle = null;
+                this.icon = icon;
                 this.name = name;
-                this.badgeText = badgeText;
+                this.subtitle = subtitle;
+                this.status = status;
             }
         }
     }

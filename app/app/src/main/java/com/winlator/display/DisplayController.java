@@ -222,6 +222,7 @@ public class DisplayController implements AppTaskManager.Listener {
         taskManager.bringTaskToFront(task);
         desktopShell.setStartMenuVisible(false);
         desktopShell.setIconsVisible(false);
+        desktopShell.setDesktopActive(true);
         updateDesktopHiddenWindows();
         desktopShell.updateTaskbar();
         xServerView.requestRender();
@@ -371,6 +372,7 @@ public class DisplayController implements AppTaskManager.Listener {
             renderer.setDesktopBackgroundEnabled(!desktopShellSuppressed);
             if (!desktopShellSuppressed) desktopShell.setVisibility(View.VISIBLE);
             desktopShell.setIconsVisible(desktopActiveTaskId == null);
+            desktopShell.setDesktopActive(desktopActiveTaskId != null);
             updateDesktopHiddenWindows();
             desktopShell.refresh();
         }
@@ -599,6 +601,7 @@ public class DisplayController implements AppTaskManager.Listener {
             desktopActiveTaskId = tappedTask.taskId;
             tappedTask.minimized = false;
             desktopShell.setIconsVisible(false);
+            desktopShell.setDesktopActive(true);
             updateDesktopHiddenWindows();
             desktopShell.updateTaskbar();
         }
@@ -746,6 +749,7 @@ public class DisplayController implements AppTaskManager.Listener {
         if (task.taskId.equals(desktopActiveTaskId) && !task.hasWindows()) {
             desktopActiveTaskId = null;
             desktopShell.setIconsVisible(!desktopShellSuppressed);
+            desktopShell.setDesktopActive(false);
         }
         updateDesktopHiddenWindows();
         desktopShell.updateTaskbar();

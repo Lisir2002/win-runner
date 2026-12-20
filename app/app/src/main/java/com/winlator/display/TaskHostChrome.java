@@ -5,11 +5,9 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import com.winlator.R;
 import com.winlator.core.UnitUtils;
 
 /** 任务宿主共用的顶部操作条：返回、应用图标与标题、打开主菜单。 */
@@ -47,8 +45,8 @@ abstract class TaskHostChrome {
         LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams((int)UnitUtils.dpToPx(42), ViewGroup.LayoutParams.MATCH_PARENT);
         topBar.addView(backButton, buttonParams);
 
-        ImageView iconView = new ImageView(controller.getActivity());
-        iconView.setImageResource(task.app.iconResId != 0 ? task.app.iconResId : R.drawable.icon_container);
+        AppIconView iconView = new AppIconView(controller.getActivity());
+        iconView.setApp(task.app, controller.getDirectory(), 24, false);
         LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams((int)UnitUtils.dpToPx(24), (int)UnitUtils.dpToPx(24));
         iconParams.leftMargin = (int)UnitUtils.dpToPx(4);
         iconParams.rightMargin = (int)UnitUtils.dpToPx(8);

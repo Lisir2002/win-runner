@@ -1,5 +1,7 @@
 package com.winlator.display;
 
+import android.graphics.Bitmap;
+
 import java.util.Locale;
 
 /**
@@ -22,6 +24,12 @@ public class AppDescriptor {
     public final String nativePageId;
     public final String sourcePath;
 
+    public String iconPath = "";
+    public int iconIndex = -1;
+    public Bitmap resolvedIcon;
+    public boolean iconLoading;
+    public boolean builtin;
+
     public AppDescriptor(String appId, String name, Kind kind, Presentation presentation, int iconResId,
                          String executable, String arguments, String wmClass, String nativePageId, String sourcePath) {
         this.appId = appId;
@@ -38,6 +46,10 @@ public class AppDescriptor {
 
     public boolean isSystem() {
         return kind == Kind.SYSTEM || kind == Kind.NATIVE_ONLY;
+    }
+
+    public boolean isBuiltin() {
+        return builtin || appId != null && appId.startsWith("builtin:");
     }
 
     public boolean isNativePageAvailable() {

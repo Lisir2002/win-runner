@@ -15,10 +15,13 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 应用目录：统一维护系统应用、外部应用（桌面快捷方式、开始菜单快捷方式、内置应用模块）
@@ -28,6 +31,8 @@ public class AppDirectory {
     private static final int MAX_RECENT = 12;
     private static final String EXTRA_RECENT = "recentApps";
     private static final String EXTRA_FAVORITES = "favoriteApps";
+    private static final Pattern WINDOWS_PATH_PATTERN = Pattern.compile(
+            "([A-Za-z]:[\\\\/][^,|<>\"\\r\\n]+?\\.(exe|dll|ico))\\s*,?\\s*(\\d+)?", Pattern.CASE_INSENSITIVE);
 
     private final Context context;
     private final Container container;
@@ -61,25 +66,25 @@ public class AppDirectory {
 
     private void addSystemApps(LinkedHashSet<String> seenIds, LinkedHashSet<String> seenTargets) {
         addApp(new AppDescriptor("system:files", context.getString(R.string.app_files), AppDescriptor.Kind.SYSTEM,
-                AppDescriptor.Presentation.NATIVE, R.drawable.container_folder,
+                AppDescriptor.Presentation.NATIVE, R.drawable.ic_app_files,
                 "C:\\windows\\wfm.exe", "", "", NativeAppRegistry.PAGE_CONTAINER_FILES, ""), seenIds, seenTargets);
         addApp(new AppDescriptor("system:info", context.getString(R.string.app_system_info), AppDescriptor.Kind.SYSTEM,
-                AppDescriptor.Presentation.NATIVE, R.drawable.icon_info,
+                AppDescriptor.Presentation.NATIVE, R.drawable.ic_app_info,
                 "C:\\windows\\system32\\taskmgr.exe", "", "", NativeAppRegistry.PAGE_CONTAINER_INFO, ""), seenIds, seenTargets);
         addApp(new AppDescriptor("system:notepad", context.getString(R.string.app_notepad), AppDescriptor.Kind.SYSTEM,
-                AppDescriptor.Presentation.WINE_WINDOW, R.drawable.icon_edit,
+                AppDescriptor.Presentation.WINE_WINDOW, R.drawable.ic_app_notepad,
                 "C:\\windows\\notepad.exe", "", "notepad.exe", null, ""), seenIds, seenTargets);
         addApp(new AppDescriptor("system:regedit", context.getString(R.string.app_regedit), AppDescriptor.Kind.SYSTEM,
-                AppDescriptor.Presentation.WINE_WINDOW, R.drawable.icon_settings,
+                AppDescriptor.Presentation.WINE_WINDOW, R.drawable.ic_app_regedit,
                 "C:\\windows\\regedit.exe", "", "regedit.exe", null, ""), seenIds, seenTargets);
         addApp(new AppDescriptor("system:winecfg", context.getString(R.string.app_winecfg), AppDescriptor.Kind.SYSTEM,
-                AppDescriptor.Presentation.WINE_WINDOW, R.drawable.icon_wine,
+                AppDescriptor.Presentation.WINE_WINDOW, R.drawable.ic_app_winecfg,
                 "C:\\windows\\system32\\winecfg.exe", "", "winecfg.exe", null, ""), seenIds, seenTargets);
         addApp(new AppDescriptor("system:taskmgr", context.getString(R.string.app_taskmgr), AppDescriptor.Kind.SYSTEM,
-                AppDescriptor.Presentation.WINE_WINDOW, R.drawable.icon_task_manager,
+                AppDescriptor.Presentation.WINE_WINDOW, R.drawable.ic_app_taskmgr,
                 "C:\\windows\\system32\\taskmgr.exe", "", "taskmgr.exe", null, ""), seenIds, seenTargets);
         addApp(new AppDescriptor("system:cmd", context.getString(R.string.app_cmd), AppDescriptor.Kind.SYSTEM,
-                AppDescriptor.Presentation.WINE_WINDOW, R.drawable.icon_keyboard,
+                AppDescriptor.Presentation.WINE_WINDOW, R.drawable.ic_app_cmd,
                 "C:\\windows\\system32\\cmd.exe", "", "cmd.exe", null, ""), seenIds, seenTargets);
     }
 
@@ -106,9 +111,11 @@ public class AppDirectory {
                 executable = findExecutableInTarget(target);
             }
             if (executable.isEmpty()) continue;
-            addApp(new AppDescriptor("builtin:" + moduleId, displayName, AppDescriptor.Kind.EXTERNAL,
-                    AppDescriptor.Presentation.WINE_WINDOW, R.drawable.icon_shortcut,
-                    executable, "", basename(executable), null, target), seenIds, seenTargets);
+            AppDescriptor app = new AppDescriptor("builtin:" + moduleId, displayName, AppDescriptor.Kind.EXTERNAL,
+                    AppDescriptor.Presentation.WINE_WINDOW, 0,
+                    executable, "", basename(executable), null, target);
+            app.builtin = true;
+            addApp(app, seenIds, seenTargets);
         }
     }
 
@@ -180,26 +187,112 @@ public class AppDirectory {
             if (shortcut.path == null || shortcut.path.isEmpty()) return;
             String name = shortcut.name;
             String appId = "ext:desktop:" + name.toLowerCase(Locale.ROOT);
-            addApp(new AppDescriptor(appId, name, AppDescriptor.Kind.EXTERNAL, AppDescriptor.Presentation.WINE_WINDOW,
-                    R.drawable.icon_shortcut, shortcut.path, shortcut.getExtra("execArgs"), shortcut.wmClass, null, file.getAbsolutePath()),
-                    seenIds, seenTargets);
+            AppDescriptor app = new AppDescriptor(appId, name, AppDescriptor.Kind.EXTERNAL, AppDescriptor.Presentation.WINE_WINDOW,
+                    0, shortcut.path, shortcut.getExtra("execArgs"), shortcut.wmClass, null, file.getAbsolutePath());
+            if (shortcut.icon != null) app.resolvedIcon = shortcut.icon;
+            if (shortcut.iconFile != null) app.iconPath = shortcut.iconFile.getAbsolutePath();
+            addApp(app, seenIds, seenTargets);
         }
         catch (Exception ignored) {}
     }
 
     private void addLnkShortcut(File file, LinkedHashSet<String> seenIds, LinkedHashSet<String> seenTargets) {
         try {
-            MSLink.LinkInfo info = MSLink.extractLinkInfo(file);
-            if (info == null || info.targetPath == null || info.targetPath.isEmpty()) return;
+            LnkMeta meta = parseLnkMeta(file);
+            if (meta == null || meta.targetPath == null || meta.targetPath.isEmpty()) return;
             String name = stripExtension(file.getName());
             if (name.isEmpty()) name = file.getName();
-            String executable = info.targetPath.replace('/', '\\');
+            String executable = meta.targetPath.replace('/', '\\');
             String appId = "ext:lnk:" + file.getAbsolutePath().toLowerCase(Locale.ROOT);
-            addApp(new AppDescriptor(appId, name, AppDescriptor.Kind.EXTERNAL, AppDescriptor.Presentation.WINE_WINDOW,
-                    R.drawable.icon_shortcut, executable, info.arguments, basename(executable), null, file.getAbsolutePath()),
-                    seenIds, seenTargets);
+            AppDescriptor app = new AppDescriptor(appId, name, AppDescriptor.Kind.EXTERNAL, AppDescriptor.Presentation.WINE_WINDOW,
+                    0, executable, meta.arguments, basename(executable), null, file.getAbsolutePath());
+            if (meta.iconLocation != null && !meta.iconLocation.isEmpty()) {
+                app.iconPath = meta.iconLocation;
+                app.iconIndex = meta.iconIndex;
+            }
+            addApp(app, seenIds, seenTargets);
         }
         catch (Exception ignored) {}
+    }
+
+    private LnkMeta parseLnkMeta(File file) {
+        MSLink.LinkInfo info = MSLink.extractLinkInfo(file);
+        byte[] bytes = FileUtils.read(file);
+        LnkMeta meta = new LnkMeta();
+        if (info != null) {
+            meta.targetPath = info.targetPath != null ? info.targetPath : "";
+            meta.arguments = info.arguments != null ? info.arguments : "";
+            meta.iconLocation = info.iconLocation != null ? info.iconLocation : "";
+            meta.iconIndex = info.iconIndex;
+        }
+        if (bytes != null) {
+            Matcher matcher = WINDOWS_PATH_PATTERN.matcher(new String(bytes, StandardCharsets.UTF_16LE));
+            collectPaths(matcher, meta);
+            matcher = WINDOWS_PATH_PATTERN.matcher(new String(bytes, StandardCharsets.ISO_8859_1));
+            collectPaths(matcher, meta);
+        }
+        if (meta.targetPath.isEmpty()) return null;
+        return meta;
+    }
+
+    private void collectPaths(Matcher matcher, LnkMeta meta) {
+        while (matcher.find()) {
+            String path = matcher.group(1);
+            String suffix = matcher.group(2);
+            String indexText = matcher.group(3);
+            int index = indexText != null ? parseIntSafe(indexText) : -1;
+            if (suffix != null && suffix.equalsIgnoreCase("exe")) {
+                if (meta.targetPath.isEmpty()) meta.targetPath = path;
+            }
+            else if (meta.iconLocation.isEmpty()) {
+                meta.iconLocation = path;
+                meta.iconIndex = index;
+            }
+        }
+    }
+
+    private static int parseIntSafe(String value) {
+        try {
+            return Integer.parseInt(value);
+        }
+        catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    public File resolveHostFile(String windowsPath) {
+        if (windowsPath == null || windowsPath.trim().isEmpty()) return null;
+        File existingFile = new File(windowsPath);
+        if (existingFile.isFile()) return existingFile;
+        String normalized = windowsPath.replace('/', '\\').trim();
+        String drivePrefix = "";
+        if (normalized.length() >= 2 && normalized.charAt(1) == ':') {
+            drivePrefix = normalized.substring(0, 2);
+            normalized = normalized.substring(2);
+        }
+        if (!normalized.startsWith("\\")) normalized = "\\" + normalized;
+        if (!drivePrefix.isEmpty() && !drivePrefix.equalsIgnoreCase("C:")) return null;
+        File driveC = new File(container.getRootDir(), ".wine/drive_c");
+        return new File(driveC, normalized);
+    }
+
+    public File resolveIconHostFile(AppDescriptor app) {
+        if (app == null) return null;
+        File iconFile = resolveHostFile(app.iconPath);
+        if (iconFile != null && iconFile.isFile()) return iconFile;
+        File executableFile = resolveHostFile(app.executable);
+        if (executableFile != null && executableFile.isFile()) return executableFile;
+        if (iconFile != null && !iconFile.isFile()) {
+            File parent = executableFile != null ? executableFile.getParentFile() : null;
+            if (parent != null) {
+                File relative = new File(parent, app.iconPath.replace('/', File.separatorChar));
+                if (relative.isFile()) return relative;
+            }
+            File system32 = new File(container.getRootDir(), ".wine/drive_c/windows/system32");
+            File systemFile = new File(system32, basename(app.iconPath));
+            if (systemFile.isFile()) return systemFile;
+        }
+        return executableFile;
     }
 
     private static String toDosPath(String relativePath) {
@@ -345,5 +438,12 @@ public class AppDirectory {
             if (app != null) result.add(app);
         }
         return result;
+    }
+
+    private static class LnkMeta {
+        String targetPath = "";
+        String arguments = "";
+        String iconLocation = "";
+        int iconIndex = -1;
     }
 }
