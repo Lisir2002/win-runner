@@ -21,6 +21,7 @@ import com.winlator.contentdialog.ContentDialog;
 import com.winlator.core.AppUtils;
 import com.winlator.core.UnitUtils;
 import com.winlator.renderer.GLRenderer;
+import com.winlator.renderer.ViewTransformation;
 import com.winlator.widget.InputControlsView;
 import com.winlator.widget.TouchpadView;
 import com.winlator.widget.XServerView;
@@ -171,12 +172,43 @@ public class DisplayController implements AppTaskManager.Listener {
         return new RectF(contentBounds);
     }
 
-    /** 桌面壳未覆盖的背景区域转发到触控板，使桌面态也能移动 XServer 指针。 */
-    public void forwardTouchEvent(MotionEvent event) {
-        if (touchpadView != null && touchpadView.isEnabled()) touchpadView.onTouchEvent(event);
+    /** 桌面空白区域按绝对坐标定位指针，避免触控板增量模型导致指针不跟手。 */
+    public void movePointerToScreenPoint(float screenX, float screenY) {
+        if (touchpadView != null) touchpadView.movePointerToScreenPoint(screenX, screenY);
     }
 
-    /** 将 XServer 指针虚拟坐标换算为当前根视图上的屏幕坐标，供壳层光标绘制。 */
+    public void pressLeftButton() {
+        if (touchpadView != null) touchpadView.pressLeftButton();
+    }
+
+    public void releaseLeftButton() {
+        if (touchpadView != null) touchpadView.releaseLeftButton();
+    }
+
+    public void pressRightButton() {
+        if (touchpadView != null) touchpadView.pressRightButton();
+    }
+
+    public void releaseRightButton() {
+        if (touchpadView != null) touchpadView.releaseRightButton();
+    }
+
+    public boolean handleExternalMouseEvent(MotionEvent event) {
+        return touchpadView != null && touchpadView.onExternalMouseEvent(event);
+    }
+
+    /** 首次进入桌面时把指针放到虚拟屏幕中心，避免停在左上角。 */
+    public void centerPointerIfNeeded() {
+        if (xServer.pointer.getX() == 0 && xServer.pointer.getY() == 0) {
+            xServer.pointer.setPosition(xServer.screenInfo.width / 2, xServer.screenInfo.height / 2);
+        }
+    }
+
+    public float getCursorScale() {
+        return renderer.getCursorScale();
+    }
+
+    /** 将 XServer 指针虚拟坐标换算为当前根视图上的屏幕坐标，视口规则与触控板 xform 保持一致。 */
     public float[] getPointerScreenPoint() {
         int width = rootView.getWidth() > 0 ? rootView.getWidth() : AppUtils.getScreenWidth();
         int height = rootView.getHeight() > 0 ? rootView.getHeight() : AppUtils.getScreenHeight();
@@ -184,12 +216,16 @@ public class DisplayController implements AppTaskManager.Listener {
         int innerWidth = xServer.screenInfo.width;
         int innerHeight = xServer.screenInfo.height;
         float availableHeight = Math.max(1, height - inset);
-        float aspect = Math.min((float)width / Math.max(1, innerWidth), availableHeight / Math.max(1, innerHeight));
-        float offsetX = (width - innerWidth * aspect) / 2f;
-        float offsetY = (availableHeight - innerHeight * aspect) / 2f;
+        ViewTransformation transformation = new ViewTransformation();
+        transformation.update(width, Math.round(availableHeight), innerWidth, innerHeight);
+        short virtualX = xServer.pointer.getClampedX();
+        short virtualY = xServer.pointer.getClampedY();
+        if (renderer.isFullscreen()) {
+            return new float[]{virtualX * transformation.aspect, virtualY * transformation.aspect};
+        }
         return new float[]{
-                offsetX + xServer.pointer.getClampedX() * aspect,
-                offsetY + xServer.pointer.getClampedY() * aspect
+                transformation.viewOffsetX + virtualX * transformation.aspect,
+                transformation.viewOffsetY + virtualY * transformation.aspect
         };
     }
 

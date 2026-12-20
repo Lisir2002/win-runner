@@ -471,6 +471,37 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         this.moveCursorToTouchpoint = moveCursorToTouchpoint;
     }
 
+    /** 按当前视口换算触点坐标，并把 XServer 指针直接定位到对应位置。 */
+    public void movePointerToScreenPoint(float screenX, float screenY) {
+        if (!isEnabled()) return;
+        float[] transformedPoint = XForm.transformPoint(xform, screenX, screenY);
+        xServer.injectPointerMove(Mathf.roundPoint(transformedPoint[0]), Mathf.roundPoint(transformedPoint[1]));
+    }
+
+    public void pressLeftButton() {
+        if (isEnabled() && pointerButtonLeftEnabled && !xServer.pointer.isButtonPressed(Pointer.Button.BUTTON_LEFT)) {
+            xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT);
+        }
+    }
+
+    public void releaseLeftButton() {
+        if (xServer.pointer.isButtonPressed(Pointer.Button.BUTTON_LEFT)) {
+            xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
+        }
+    }
+
+    public void pressRightButton() {
+        if (isEnabled() && pointerButtonRightEnabled && !xServer.pointer.isButtonPressed(Pointer.Button.BUTTON_RIGHT)) {
+            xServer.injectPointerButtonPress(Pointer.Button.BUTTON_RIGHT);
+        }
+    }
+
+    public void releaseRightButton() {
+        if (xServer.pointer.isButtonPressed(Pointer.Button.BUTTON_RIGHT)) {
+            xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT);
+        }
+    }
+
     public boolean onExternalMouseEvent(MotionEvent event) {
         boolean handled = false;
         if (isEnabled() && event.isFromSource(InputDevice.SOURCE_MOUSE)) {

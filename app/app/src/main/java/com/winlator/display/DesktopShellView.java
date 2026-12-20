@@ -8,7 +8,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
@@ -17,6 +17,7 @@ import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -64,6 +65,13 @@ public class DesktopShellView extends FrameLayout {
     private final CursorView cursorView;
     private Bitmap sourceWallpaper;
     private Pointer.OnPointerMotionListener pointerListener;
+    private boolean touchActive;
+    private boolean touchLongPressRight;
+    private float touchStartX;
+    private float touchStartY;
+    private long touchStartTime;
+    private final Runnable longPressRunnable = this::triggerLongPressRight;
+    private static final long LONG_PRESS_MILLIS = 520;
 
     private String selectedAppId = null;
     private String lastTapAppId = null;
@@ -92,15 +100,9 @@ public class DesktopShellView extends FrameLayout {
                 0xFF172B45, 0xFF102236, 0xFF0B141F
         });
         wallpaperView.setBackground(wallpaper);
-        wallpaperView.setOnTouchListener((v, event) -> {
-            controller.forwardTouchEvent(event);
-            return false;
-        });
+        wallpaperView.setOnTouchListener(this::handleDesktopTouch);
         addView(wallpaperView, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        setOnTouchListener((v, event) -> {
-            controller.forwardTouchEvent(event);
-            return false;
-        });
+        setOnTouchListener(this::handleDesktopTouch);
 
         iconGrid = new GridLayout(controller.getActivity());
         iconGrid.setColumnCount(4);
@@ -112,10 +114,7 @@ public class DesktopShellView extends FrameLayout {
         gridParams.topMargin = gridMargin;
         gridParams.bottomMargin = (int)UnitUtils.dpToPx(TASKBAR_HEIGHT_DP + 12);
         addView(iconGrid, gridParams);
-        iconGrid.setOnTouchListener((v, event) -> {
-            controller.forwardTouchEvent(event);
-            return false;
-        });
+        iconGrid.setOnTouchListener(this::handleDesktopTouch);
 
         taskbar = new LinearLayout(controller.getActivity());
         taskbar.setOrientation(LinearLayout.HORIZONTAL);
@@ -246,6 +245,66 @@ public class DesktopShellView extends FrameLayout {
         view.setPadding(4, 0, 4, 0);
         view.setLayoutParams(new LinearLayout.LayoutParams((int)UnitUtils.dpToPx(widthDp), ViewGroup.LayoutParams.MATCH_PARENT));
         return view;
+    }
+
+    private boolean handleDesktopTouch(View view, MotionEvent event) {
+        int action = event.getActionMasked();
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE) && controller.handleExternalMouseEvent(event)) {
+            return true;
+        }
+        switch (action) {
+            case MotionEvent.ACTION_DOWN:
+                touchActive = true;
+                touchStartX = event.getX();
+                touchStartY = event.getY();
+                touchStartTime = System.currentTimeMillis();
+                touchLongPressRight = false;
+                controller.movePointerToScreenPoint(event.getX(), event.getY());
+                scheduleLongPress();
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (!touchActive) return false;
+                controller.movePointerToScreenPoint(event.getX(), event.getY());
+                if (Math.hypot(event.getX() - touchStartX, event.getY() - touchStartY) > 10) {
+                    cancelLongPressTimer();
+                }
+                return true;
+            case MotionEvent.ACTION_UP:
+                if (!touchActive) return false;
+                cancelLongPressTimer();
+                controller.movePointerToScreenPoint(event.getX(), event.getY());
+                boolean isTap = System.currentTimeMillis() - touchStartTime < 200
+                        && Math.hypot(event.getX() - touchStartX, event.getY() - touchStartY) < 10;
+                if (!touchLongPressRight && isTap) {
+                    controller.pressLeftButton();
+                    handler.postDelayed(controller::releaseLeftButton, 30);
+                }
+                touchActive = false;
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                cancelLongPressTimer();
+                controller.releaseLeftButton();
+                controller.releaseRightButton();
+                touchActive = false;
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    private void scheduleLongPress() {
+        handler.removeCallbacks(longPressRunnable);
+        handler.postDelayed(longPressRunnable, LONG_PRESS_MILLIS);
+    }
+
+    private void cancelLongPressTimer() {
+        handler.removeCallbacks(longPressRunnable);
+    }
+
+    private void triggerLongPressRight() {
+        touchLongPressRight = true;
+        controller.pressRightButton();
+        handler.postDelayed(controller::releaseRightButton, 50);
     }
 
     public void setIconsVisible(boolean visible) {
@@ -647,6 +706,7 @@ public class DesktopShellView extends FrameLayout {
         super.onAttachedToWindow();
         handler.removeCallbacks(clockUpdater);
         handler.post(clockUpdater);
+        controller.centerPointerIfNeeded();
         loadWallpaper();
         cursorView.invalidate();
     }
@@ -655,38 +715,31 @@ public class DesktopShellView extends FrameLayout {
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         handler.removeCallbacks(clockUpdater);
+        cancelLongPressTimer();
         if (pointerListener != null) controller.getXServer().pointer.removeOnPointerMotionListener(pointerListener);
     }
 
     private class CursorView extends View {
-        private final Paint outlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path arrowPath = new Path();
+        private final Bitmap cursorBitmap;
+        private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final RectF destination = new RectF();
 
         CursorView(Context context) {
             super(context);
-            outlinePaint.setColor(0xFF000000);
-            outlinePaint.setStyle(Paint.Style.STROKE);
-            outlinePaint.setStrokeWidth(UnitUtils.dpToPx(1.5f));
-            fillPaint.setColor(Color.WHITE);
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inScaled = false;
+            cursorBitmap = BitmapFactory.decodeResource(getResources(), R.drawable.cursor, options);
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
+            if (cursorBitmap == null) return;
             float[] point = controller.getPointerScreenPoint();
-            float x = point[0];
-            float y = point[1];
-            float scale = UnitUtils.dpToPx(1);
-            arrowPath.reset();
-            arrowPath.moveTo(x, y);
-            arrowPath.lineTo(x - 2.5f * scale, y + 18f * scale);
-            arrowPath.lineTo(x + 5f * scale, y + 13f * scale);
-            arrowPath.lineTo(x + 8f * scale, y + 19f * scale);
-            arrowPath.lineTo(x + 13f * scale, y + 16f * scale);
-            arrowPath.lineTo(x + 8f * scale, y + 10f * scale);
-            arrowPath.close();
-            canvas.drawPath(arrowPath, outlinePaint);
-            canvas.drawPath(arrowPath, fillPaint);
+            float scale = controller.getCursorScale();
+            destination.set(point[0], point[1],
+                    point[0] + cursorBitmap.getWidth() * scale,
+                    point[1] + cursorBitmap.getHeight() * scale);
+            canvas.drawBitmap(cursorBitmap, null, destination, bitmapPaint);
         }
     }
 }
