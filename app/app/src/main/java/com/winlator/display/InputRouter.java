@@ -5,12 +5,16 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 
 import com.winlator.core.UnitUtils;
 import com.winlator.math.Mathf;
 import com.winlator.xserver.Pointer;
+import com.winlator.widget.XTextInput;
 import com.winlator.xserver.XServer;
 
 /**
@@ -50,13 +54,31 @@ public class InputRouter extends View {
     private float lastDragX = 0;
     private float lastDragY = 0;
     private Runnable longPressRunnable;
+    private Runnable tapListener;
+    private long downTime = 0;
 
     public InputRouter(Context context, XServer xServer) {
         super(context);
         this.xServer = xServer;
         setBackgroundColor(0x00000000);
         setClickable(true);
-        setFocusable(false);
+        setFocusable(true);
+        setFocusableInTouchMode(true);
+    }
+
+    public void setTapListener(Runnable tapListener) {
+        this.tapListener = tapListener;
+    }
+
+    @Override
+    public boolean onCheckIsTextEditor() {
+        return true;
+    }
+
+    @Override
+    public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+        XTextInput.configureEditorInfo(outAttrs);
+        return XTextInput.createConnection(this, xServer);
     }
 
     public void setSession(AppTask task, WindowSlot slot, LayoutPolicy layoutPolicy, RectF availableBounds, Listener listener) {
@@ -133,6 +155,7 @@ public class InputRouter extends View {
                 downY = pointerY[0];
                 lastDragX = downX;
                 lastDragY = downY;
+                downTime = SystemClock.uptimeMillis();
 
                 if (layoutPolicy != null && layoutPolicy.supportsFloatingDrag() && slot.contains(downX, downY)) {
                     float handleHeight = UnitUtils.dpToPx(28);
@@ -215,10 +238,20 @@ public class InputRouter extends View {
             }
             case MotionEvent.ACTION_POINTER_UP:
             case MotionEvent.ACTION_UP: {
-                cancelLongPressTimer();
+                boolean singleTap = false;
                 if (action == MotionEvent.ACTION_UP) {
+                    float upX = event.getX(actionIndex);
+                    float upY = event.getY(actionIndex);
+                    float slop = UnitUtils.dpToPx(TAP_SLOP_DP);
+                    float dx = upX - downX;
+                    float dy = upY - downY;
+                    singleTap = pointerCount == 1 && !longPressTriggered && !scrollMode && !floatingDrag
+                            && slot.contains(downX, downY)
+                            && dx * dx + dy * dy <= slop * slop
+                            && SystemClock.uptimeMillis() - downTime <= 350;
                     floatingDrag = false;
                 }
+                cancelLongPressTimer();
                 removePointer(pointerId);
                 if (pointerCount == 0) {
                     if (leftDown) {
@@ -227,6 +260,7 @@ public class InputRouter extends View {
                     }
                     scrollMode = false;
                 }
+                if (singleTap && tapListener != null) tapListener.run();
                 return true;
             }
             case MotionEvent.ACTION_CANCEL: {

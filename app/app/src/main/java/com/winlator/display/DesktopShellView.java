@@ -33,6 +33,8 @@ import java.util.Locale;
  */
 @SuppressLint("ViewConstructor")
 public class DesktopShellView extends FrameLayout {
+    public static final int TASKBAR_HEIGHT_DP = 46;
+
     private final DisplayController controller;
     private final GridLayout iconGrid;
     private final LinearLayout taskbar;
@@ -80,7 +82,7 @@ public class DesktopShellView extends FrameLayout {
         taskbar.setPadding((int)UnitUtils.dpToPx(4), 0, (int)UnitUtils.dpToPx(4), 0);
         taskbar.setClickable(true);
         taskbar.setOnClickListener(v -> {});
-        LayoutParams barParams = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int)UnitUtils.dpToPx(46));
+        LayoutParams barParams = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int)UnitUtils.dpToPx(TASKBAR_HEIGHT_DP));
         barParams.gravity = Gravity.BOTTOM;
         addView(taskbar, barParams);
 
@@ -151,6 +153,14 @@ public class DesktopShellView extends FrameLayout {
         view.setPadding(4, 0, 4, 0);
         view.setLayoutParams(new LinearLayout.LayoutParams((int)UnitUtils.dpToPx(widthDp), ViewGroup.LayoutParams.MATCH_PARENT));
         return view;
+    }
+
+    public void setIconsVisible(boolean visible) {
+        if (iconGrid != null) iconGrid.setVisibility(visible ? VISIBLE : GONE);
+    }
+
+    public boolean areIconsVisible() {
+        return iconGrid != null && iconGrid.getVisibility() == VISIBLE;
     }
 
     public boolean isStartMenuVisible() {
@@ -360,7 +370,10 @@ public class DesktopShellView extends FrameLayout {
             button.setSingleLine(true);
             button.setGravity(Gravity.CENTER);
             button.setPadding((int)UnitUtils.dpToPx(10), 0, (int)UnitUtils.dpToPx(10), 0);
-            button.setBackgroundColor(task.taskId.equals(controller.getOpenTaskId()) ? 0x553F6FA0 : 0x332F3A45);
+            boolean active = controller.isTaskActive(task);
+            boolean minimized = controller.isTaskMinimized(task);
+            button.setBackgroundColor(active ? 0x553F6FA0 : 0x332F3A45);
+            button.setTextColor(minimized ? 0xFF90A4AE : Color.WHITE);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (int)UnitUtils.dpToPx(34));
             params.rightMargin = (int)UnitUtils.dpToPx(4);
             tasksContainer.addView(button, params);
@@ -368,10 +381,17 @@ public class DesktopShellView extends FrameLayout {
             button.setOnLongClickListener(v -> {
                 PopupMenu menu = new PopupMenu(controller.getActivity(), v);
                 menu.getMenu().add(R.string.switch_task);
-                menu.getMenu().add(R.string.close_task);
+                if (!task.nativeTask) {
+                    menu.getMenu().add(R.string.minimize_task);
+                    menu.getMenu().add(R.string.close_task);
+                }
                 menu.setOnMenuItemClickListener(item -> {
-                    if (item.getTitle().toString().equals(controller.getActivity().getString(R.string.close_task))) {
+                    String title = item.getTitle().toString();
+                    if (title.equals(controller.getActivity().getString(R.string.close_task))) {
                         controller.stopTask(task);
+                    }
+                    else if (title.equals(controller.getActivity().getString(R.string.minimize_task))) {
+                        controller.minimizeTask(task);
                     }
                     else {
                         controller.focusTask(task);

@@ -21,6 +21,7 @@ public class Keyboard {
     private final ArraySet<Byte> pressedKeys = new ArraySet<>();
     private final ArrayList<OnKeyboardListener> onKeyboardListeners = new ArrayList<>();
     private final XServer xServer;
+    private int customKeycodeCursor = 0;
 
     public interface OnKeyboardListener {
         void onKeyPress(byte keycode, int keysym);
@@ -117,14 +118,17 @@ public class Keyboard {
         }
         else if (action == KeyEvent.ACTION_MULTIPLE) {
             String chars = event.getCharacters();
-            if (chars != null && chars.length() == 1) {
-                int keysym = chars.charAt(0);
-                XKeycode xKeycode = getCustomXKeycodeForKeysym(keysym);
-                xServer.injectKeyPress(xKeycode, keysym);
-                AppUtils.runDelayed(() -> xServer.injectKeyRelease(xKeycode), 30);
-            }
+            if (chars != null && !chars.isEmpty()) xServer.getTextInjector().typeText(chars);
         }
         return true;
+    }
+
+    /** 轮换使用自定义键码，避免连续字符频繁覆盖同一键码的 keysym 映射。 */
+    public XKeycode nextCustomKeycode() {
+        XKeycode[] customKeys = XKeycode.getCustomKeys();
+        XKeycode key = customKeys[customKeycodeCursor % customKeys.length];
+        customKeycodeCursor = (customKeycodeCursor + 1) % customKeys.length;
+        return key;
     }
 
     private XKeycode getCustomXKeycodeForKeysym(int keysym) {

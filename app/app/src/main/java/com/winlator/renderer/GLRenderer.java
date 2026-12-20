@@ -65,6 +65,9 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private boolean screenOffsetYRelativeToCursor = false;
     private float magnifierZoom = 1.0f;
     private boolean desktopBackgroundEnabled = false;
+    private boolean hiddenWindowIdsEnabled = false;
+    private int[] hiddenWindowIds = new int[0];
+    private int contentBottomInset = 0;
     private boolean taskFocusMode = false;
     private int[] taskFocusWindowIds = new int[0];
     private int focusVirtualX;
@@ -116,8 +119,28 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     public void onSurfaceChanged(GL10 gl, int width, int height) {
         surfaceWidth = (short)width;
         surfaceHeight = (short)height;
-        viewTransformation.update(width, height, xServer.screenInfo.width, xServer.screenInfo.height);
+        updateViewTransformation(width, height);
         viewportNeedsUpdate = true;
+    }
+
+    private void updateViewTransformation(int width, int height) {
+        if (width <= 0 || height <= 0) return;
+        int availableHeight = Math.max(1, height - contentBottomInset);
+        viewTransformation.update(width, availableHeight, xServer.screenInfo.width, xServer.screenInfo.height);
+    }
+
+    /** 为底部任务栏预留工作区，渲染视口与触摸坐标使用相同高度。 */
+    public void setContentBottomInset(int insetPx) {
+        int value = Math.max(0, insetPx);
+        if (contentBottomInset == value) return;
+        contentBottomInset = value;
+        xServerView.queueEvent(() -> {
+            int width = surfaceWidth > 0 ? surfaceWidth : xServerView.getWidth();
+            int height = surfaceHeight > 0 ? surfaceHeight : xServerView.getHeight();
+            updateViewTransformation(width, height);
+            viewportNeedsUpdate = true;
+        });
+        xServerView.requestRender();
     }
 
     @Override
@@ -156,7 +179,10 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             if (fullscreen) {
                 GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight);
             }
-            else GLES20.glViewport(viewTransformation.viewOffsetX, viewTransformation.viewOffsetY, viewTransformation.viewWidth, viewTransformation.viewHeight);
+            else {
+                int viewportY = contentBottomInset + viewTransformation.viewOffsetY;
+                GLES20.glViewport(viewTransformation.viewOffsetX, viewportY, viewTransformation.viewWidth, viewTransformation.viewHeight);
+            }
             viewportNeedsUpdate = false;
         }
 
@@ -226,18 +252,37 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     }
 
     private boolean isWindowVisibleInCurrentMode(Window window) {
+        if (window.isWineShellWindow()) return false;
+        boolean hasHiddenFilter = hiddenWindowIdsEnabled && hiddenWindowIds.length > 0;
+        if (!taskFocusMode && !hasHiddenFilter) return true;
+        Window top = window.getAppTopLevelWindow();
+        if (hasHiddenFilter) {
+            for (int id : hiddenWindowIds) {
+                if (id == top.id) return false;
+            }
+        }
         if (!taskFocusMode) return true;
         if (taskFocusWindowIds.length == 0) return false;
-        Window top = window;
-        while (true) {
-            Window parent = top.getParent();
-            if (parent == null || parent == xServer.windowManager.rootWindow || parent.isDesktopWindow()) break;
-            top = parent;
-        }
         for (int id : taskFocusWindowIds) {
             if (id == top.id) return true;
         }
         return false;
+    }
+
+    /** 隐藏指定顶层窗口（用于最小化任务），不影响其他窗口渲染。 */
+    public void setHiddenWindowIds(int[] windowIds) {
+        hiddenWindowIdsEnabled = true;
+        hiddenWindowIds = windowIds != null ? windowIds.clone() : new int[0];
+        xServerView.queueEvent(this::updateScene);
+        xServerView.requestRender();
+    }
+
+    public void clearHiddenWindowIds() {
+        if (!hiddenWindowIdsEnabled && hiddenWindowIds.length == 0) return;
+        hiddenWindowIdsEnabled = false;
+        hiddenWindowIds = new int[0];
+        xServerView.queueEvent(this::updateScene);
+        xServerView.requestRender();
     }
 
     private void renderBackground() {

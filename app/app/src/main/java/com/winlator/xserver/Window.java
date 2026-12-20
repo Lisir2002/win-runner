@@ -11,6 +11,7 @@ import com.winlator.xserver.events.PropertyNotify;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Stack;
 
 public class Window extends XResource {
@@ -208,6 +209,27 @@ public class Window extends XResource {
 
     public boolean isDesktopWindow() {
         return getClassName().equals("explorer.exe");
+    }
+
+    /** 是否是 Wine 自带的桌面外壳窗口（虚拟桌面、任务栏与桌面容器）。 */
+    public boolean isWineShellWindow() {
+        String className = getClassName().toLowerCase(Locale.ROOT);
+        if (className.equals("explorer.exe") || className.equals("shell_traywnd")
+                || className.equals("progman") || className.startsWith("wine_taskbar")) {
+            return true;
+        }
+        return isDesktopWindow();
+    }
+
+    /** 返回相对于根窗口或 Wine 虚拟桌面的顶层窗口。 */
+    public Window getAppTopLevelWindow() {
+        Window window = this;
+        while (true) {
+            Window parent = window.parent;
+            if (parent == null || parent.parent == null || parent.isDesktopWindow() || parent.isWineShellWindow()) break;
+            window = parent;
+        }
+        return window;
     }
 
     public boolean isDialogBox() {

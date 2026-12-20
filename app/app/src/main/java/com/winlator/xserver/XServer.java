@@ -44,6 +44,7 @@ public class XServer {
     private SHMSegmentManager shmSegmentManager;
     private GLRenderer renderer;
     private WinHandler winHandler;
+    private XServerTextInjector textInjector;
     private final EnumMap<Lockable, ReentrantLock> locks = new EnumMap<>(Lockable.class);
     private boolean relativeMouseMovement = false;
 
@@ -80,6 +81,11 @@ public class XServer {
 
     public void setRenderer(GLRenderer renderer) {
         this.renderer = renderer;
+    }
+
+    public synchronized XServerTextInjector getTextInjector() {
+        if (textInjector == null) textInjector = new XServerTextInjector(this);
+        return textInjector;
     }
 
     public WinHandler getWinHandler() {

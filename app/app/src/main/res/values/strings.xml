@@ -492,6 +492,7 @@
     <string name="exit_container">Exit container</string>
     <string name="open_app">Open</string>
     <string name="switch_task">Switch to task</string>
+    <string name="minimize_task">Minimize</string>
     <string name="close_task">Close task</string>
     <string name="mode_to_desktop">Desktop</string>
     <string name="mode_to_mobile">Mobile</string>

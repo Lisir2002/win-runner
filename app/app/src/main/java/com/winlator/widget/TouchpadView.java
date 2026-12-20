@@ -8,6 +8,8 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.widget.FrameLayout;
 
 import com.winlator.core.AppUtils;
@@ -33,7 +35,13 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         boolean shouldDrag(int virtualX, int virtualY);
     }
 
+    public interface TextInputTrigger {
+        void onTap(int virtualX, int virtualY);
+    }
+
     private DragInterceptor dragInterceptor;
+    private TextInputTrigger textInputTrigger;
+    private int contentBottomInset = 0;
     private boolean longPressRightClickEnabled = false;
     private boolean titleBarDragging = false;
     private int dragPointerId = -1;
@@ -62,7 +70,7 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         setBackground(createTransparentBackground());
         setClickable(true);
         setFocusable(true);
-        setFocusableInTouchMode(capturePointerOnExternalMouse);
+        setFocusableInTouchMode(true);
         updateXform(AppUtils.getScreenWidth(), AppUtils.getScreenHeight(), xServer.screenInfo.width, xServer.screenInfo.height);
 
         if (capturePointerOnExternalMouse) {
@@ -91,7 +99,8 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
 
     private void updateXform(int outerWidth, int outerHeight, int innerWidth, int innerHeight) {
         ViewTransformation viewTransformation = new ViewTransformation();
-        viewTransformation.update(outerWidth, outerHeight, innerWidth, innerHeight);
+        int availableHeight = Math.max(1, outerHeight - contentBottomInset);
+        viewTransformation.update(outerWidth, availableHeight, innerWidth, innerHeight);
 
         float invAspect = 1.0f / viewTransformation.aspect;
         if (!xServer.getRenderer().isFullscreen()) {
@@ -266,6 +275,29 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         longPressPointerId = -1;
     }
 
+    public void setTextInputTrigger(TextInputTrigger textInputTrigger) {
+        this.textInputTrigger = textInputTrigger;
+    }
+
+    /** 底部任务栏等工作区占用高度，触摸坐标与渲染视口保持一致。 */
+    public void setContentBottomInset(int insetPx) {
+        int value = Math.max(0, insetPx);
+        if (contentBottomInset == value) return;
+        contentBottomInset = value;
+        updateXform(getWidth(), getHeight(), xServer.screenInfo.width, xServer.screenInfo.height);
+    }
+
+    @Override
+    public boolean onCheckIsTextEditor() {
+        return true;
+    }
+
+    @Override
+    public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+        XTextInput.configureEditorInfo(outAttrs);
+        return XTextInput.createConnection(this, xServer);
+    }
+
     public void setDragInterceptor(DragInterceptor dragInterceptor) {
         this.dragInterceptor = dragInterceptor;
     }
@@ -281,6 +313,7 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
                 if (finger1.isTap()) {
                     if (moveCursorToTouchpoint) xServer.injectPointerMove(finger1.x, finger1.y);
                     pressPointerButtonLeft(finger1);
+                    if (textInputTrigger != null) textInputTrigger.onTap(finger1.x, finger1.y);
                 }
                 break;
             case 2:

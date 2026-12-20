@@ -293,7 +293,7 @@ public class AppTaskManager implements WindowManager.OnWindowModificationListene
     }
 
     private boolean isTopLevelAppWindow(Window window) {
-        if (window == null || window == xServer.windowManager.rootWindow || window.isDesktopWindow()) return false;
+        if (window == null || window == xServer.windowManager.rootWindow || window.isWineShellWindow()) return false;
         Window parent = window.getParent();
         if (parent == null) return false;
         if (parent != xServer.windowManager.rootWindow && !parent.isDesktopWindow()) return false;

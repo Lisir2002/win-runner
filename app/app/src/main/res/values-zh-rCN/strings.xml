@@ -428,6 +428,7 @@
     <string name="exit_container">退出容器</string>
     <string name="open_app">打开</string>
     <string name="switch_task">切换到任务</string>
+    <string name="minimize_task">最小化</string>
     <string name="close_task">关闭任务</string>
     <string name="mode_to_desktop">桌面模式</string>
     <string name="mode_to_mobile">手机模式</string>

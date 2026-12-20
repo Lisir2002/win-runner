@@ -23,6 +23,8 @@ import com.winlator.renderer.GLRenderer;
 import com.winlator.widget.InputControlsView;
 import com.winlator.widget.TouchpadView;
 import com.winlator.widget.XServerView;
+import com.winlator.widget.XTextInput;
+import com.winlator.winhandler.WinEnums;
 import com.winlator.winhandler.WinHandler;
 import com.winlator.xserver.Window;
 import com.winlator.xserver.XLock;
@@ -60,6 +62,7 @@ public class DisplayController implements AppTaskManager.Listener {
 
     private DisplayMode mode;
     private String openTaskId = null;
+    private String desktopActiveTaskId = null;
     private String pendingOpenTaskId = null;
     private boolean pendingExecFocus = false;
     private boolean desktopShellSuppressed = false;
@@ -104,6 +107,7 @@ public class DisplayController implements AppTaskManager.Listener {
 
         touchpadView.setDragInterceptor(this::shouldDragWindowTitleBar);
         touchpadView.setLongPressRightClickEnabled(true);
+        touchpadView.setTextInputTrigger(this::onDesktopWineTap);
 
         applyModeVisuals();
         updateModeMenuTitle();
@@ -145,6 +149,19 @@ public class DisplayController implements AppTaskManager.Listener {
         return openTaskId;
     }
 
+    public String getDesktopActiveTaskId() {
+        return desktopActiveTaskId;
+    }
+
+    public boolean isTaskActive(AppTask task) {
+        if (task == null) return false;
+        return task.taskId.equals(openTaskId) || task.taskId.equals(desktopActiveTaskId);
+    }
+
+    public boolean isTaskMinimized(AppTask task) {
+        return task != null && !task.nativeTask && task.minimized;
+    }
+
     public RectF getContentBounds() {
         int width = rootView.getWidth() > 0 ? rootView.getWidth() : AppUtils.getScreenWidth();
         int height = rootView.getHeight() > 0 ? rootView.getHeight() : AppUtils.getScreenHeight();
@@ -175,6 +192,11 @@ public class DisplayController implements AppTaskManager.Listener {
     public void focusTask(AppTask task) {
         if (task == null || released) return;
         if (task.taskId.equals(openTaskId)) return;
+        if (mode == DisplayMode.DESKTOP && !task.nativeTask && task.taskId.equals(desktopActiveTaskId) && !task.minimized) {
+            taskManager.bringTaskToFront(task);
+            xServerView.requestRender();
+            return;
+        }
         focusOrOpenTask(task);
     }
 
@@ -189,10 +211,46 @@ public class DisplayController implements AppTaskManager.Listener {
             return;
         }
         if (openTaskId != null) closeTaskInternal(false);
+        desktopActiveTaskId = task.taskId;
+        if (task.minimized && winHandler != null && !task.nativeTask) {
+            for (int id : task.getWindowIds()) {
+                Window window = windowById(id);
+                if (window != null) winHandler.showWindow(window.getHandle(), WinEnums.SW_RESTORE);
+            }
+        }
+        task.minimized = false;
         taskManager.bringTaskToFront(task);
         desktopShell.setStartMenuVisible(false);
+        desktopShell.setIconsVisible(false);
+        updateDesktopHiddenWindows();
         desktopShell.updateTaskbar();
         xServerView.requestRender();
+    }
+
+    private void updateDesktopHiddenWindows() {
+        if (mode != DisplayMode.DESKTOP || desktopShellSuppressed) {
+            renderer.clearHiddenWindowIds();
+            return;
+        }
+        ArrayList<Integer> hidden = new ArrayList<>();
+        for (AppTask task : taskManager.getRunningTasks()) {
+            if (task.nativeTask || !task.minimized) continue;
+            for (int id : task.getWindowIds()) hidden.add(id);
+        }
+        if (hidden.isEmpty()) {
+            renderer.clearHiddenWindowIds();
+            return;
+        }
+        int[] ids = new int[hidden.size()];
+        for (int i = 0; i < ids.length; i++) ids[i] = hidden.get(i);
+        renderer.setHiddenWindowIds(ids);
+    }
+
+    private void applyWorkspaceInset() {
+        int inset = (mode == DisplayMode.DESKTOP && !desktopShellSuppressed)
+                ? (int)UnitUtils.dpToPx(DesktopShellView.TASKBAR_HEIGHT_DP) : 0;
+        renderer.setContentBottomInset(inset);
+        touchpadView.setContentBottomInset(inset);
     }
 
     public void openTask(AppTask task) {
@@ -228,6 +286,10 @@ public class DisplayController implements AppTaskManager.Listener {
             host.updateSlot(task, null);
         }
         host.show();
+        if (mode == DisplayMode.MOBILE && host instanceof WineTaskHost) {
+            View inputView = ((WineTaskHost)host).getInputView();
+            if (inputView != null) inputView.requestFocus();
+        }
         desktopShell.updateTaskbar();
     }
 
@@ -308,6 +370,8 @@ public class DisplayController implements AppTaskManager.Listener {
             restoreInputState();
             renderer.setDesktopBackgroundEnabled(!desktopShellSuppressed);
             if (!desktopShellSuppressed) desktopShell.setVisibility(View.VISIBLE);
+            desktopShell.setIconsVisible(desktopActiveTaskId == null);
+            updateDesktopHiddenWindows();
             desktopShell.refresh();
         }
         else {
@@ -324,16 +388,53 @@ public class DisplayController implements AppTaskManager.Listener {
     public void showDesktop() {
         if (mode != DisplayMode.DESKTOP) return;
         if (openTaskId != null) closeTaskInternal(false);
+        desktopActiveTaskId = null;
+        for (AppTask task : taskManager.getRunningTasks()) {
+            if (!task.nativeTask) task.minimized = true;
+        }
         if (winHandler != null) winHandler.showDesktop();
         desktopShell.setStartMenuVisible(false);
+        desktopShell.setIconsVisible(!desktopShellSuppressed);
+        updateDesktopHiddenWindows();
         desktopShell.refresh();
         xServerView.requestRender();
+    }
+
+    public void minimizeTask(AppTask task) {
+        if (task == null || released) return;
+        if (mode != DisplayMode.DESKTOP) {
+            if (task.taskId.equals(openTaskId)) closeTaskInternal(true);
+            return;
+        }
+        task.minimized = true;
+        if (task.taskId.equals(desktopActiveTaskId)) desktopActiveTaskId = null;
+        if (winHandler != null && !task.nativeTask) {
+            for (int id : task.getWindowIds()) {
+                Window window = windowById(id);
+                if (window != null) winHandler.showWindow(window.getHandle(), WinEnums.SW_MINIMIZE);
+            }
+        }
+        desktopShell.setStartMenuVisible(false);
+        desktopShell.setIconsVisible(desktopActiveTaskId == null);
+        updateDesktopHiddenWindows();
+        desktopShell.updateTaskbar();
+        xServerView.requestRender();
+    }
+
+    private Window windowById(int id) {
+        try (XLock lock = xServer.lock(XServer.Lockable.WINDOW_MANAGER)) {
+            return xServer.windowManager.getWindow(id);
+        }
     }
 
     public void stopTask(AppTask task) {
         if (task == null) return;
         if (task.taskId.equals(openTaskId)) closeTaskInternal(false);
+        if (task.taskId.equals(desktopActiveTaskId)) desktopActiveTaskId = null;
         taskManager.stopTask(task);
+        desktopShell.setIconsVisible(desktopActiveTaskId == null);
+        updateDesktopHiddenWindows();
+        desktopShell.updateTaskbar();
         refreshLaunchers(false);
     }
 
@@ -355,11 +456,18 @@ public class DisplayController implements AppTaskManager.Listener {
         if (openTaskId != null) closeTaskInternal(false);
         restoreInputState();
         if (renderer.isTaskFocusMode()) renderer.clearTaskFocus();
+        desktopActiveTaskId = null;
         mode = newMode;
         desktopShellSuppressed = false;
         if (container != null) {
             container.setDisplayMode(mode);
             if (persist) container.saveData();
+        }
+        if (mode == DisplayMode.DESKTOP) {
+            for (AppTask task : taskManager.getRunningTasks()) {
+                if (!task.nativeTask) task.minimized = true;
+            }
+            if (winHandler != null) winHandler.showDesktop();
         }
         directory.rebuild();
         applyModeVisuals();
@@ -368,16 +476,19 @@ public class DisplayController implements AppTaskManager.Listener {
     }
 
     private void applyModeVisuals() {
+        applyWorkspaceInset();
         if (mode == DisplayMode.DESKTOP) {
             boolean hadSavedInputState = inputStateSaved;
             restoreInputState();
             mobileLauncher.setVisibility(View.GONE);
             taskOverlay.setVisibility(openTaskId != null ? View.VISIBLE : View.GONE);
             desktopShell.setVisibility(openTaskId == null && !desktopShellSuppressed ? View.VISIBLE : View.GONE);
+            desktopShell.setIconsVisible(!desktopShellSuppressed && desktopActiveTaskId == null);
             desktopShell.refresh();
             if (openTaskId == null) {
                 renderer.clearTaskFocus();
                 renderer.setDesktopBackgroundEnabled(!desktopShellSuppressed);
+                updateDesktopHiddenWindows();
                 if (!hadSavedInputState) {
                     renderer.setCursorVisible(true);
                     touchpadView.setEnabled(true);
@@ -391,6 +502,7 @@ public class DisplayController implements AppTaskManager.Listener {
             mobileLauncher.setVisibility(openTaskId == null ? View.VISIBLE : View.GONE);
             mobileLauncher.refresh();
             renderer.setDesktopBackgroundEnabled(false);
+            renderer.clearHiddenWindowIds();
             if (openTaskId == null) {
                 renderer.clearTaskFocus();
                 enterImmersiveInputMode();
@@ -458,6 +570,17 @@ public class DisplayController implements AppTaskManager.Listener {
         if (mode == DisplayMode.DESKTOP && desktopShell.getVisibility() == View.VISIBLE && desktopShell.handleBack()) {
             return true;
         }
+        if (mode == DisplayMode.DESKTOP && desktopActiveTaskId != null) {
+            AppTask active = taskManager.getTask(desktopActiveTaskId);
+            if (active != null) minimizeTask(active);
+            else {
+                desktopActiveTaskId = null;
+                desktopShell.setIconsVisible(true);
+                updateDesktopHiddenWindows();
+                desktopShell.updateTaskbar();
+            }
+            return true;
+        }
         if (mode == DisplayMode.MOBILE && mobileLauncher.getVisibility() == View.VISIBLE) {
             openDrawer();
             return true;
@@ -465,16 +588,76 @@ public class DisplayController implements AppTaskManager.Listener {
         return false;
     }
 
+    public void onDesktopWineTap(int virtualX, int virtualY) {
+        if (released || mode != DisplayMode.DESKTOP || desktopShellSuppressed) return;
+        int pointerX = xServer.pointer.getClampedX();
+        int pointerY = xServer.pointer.getClampedY();
+        AppTask tappedTask = findTaskAtPoint(pointerX, pointerY);
+        if (tappedTask == null) tappedTask = findTaskAtPoint(virtualX, virtualY);
+        if (tappedTask == null) return;
+        if (!tappedTask.taskId.equals(desktopActiveTaskId) || tappedTask.minimized) {
+            desktopActiveTaskId = tappedTask.taskId;
+            tappedTask.minimized = false;
+            desktopShell.setIconsVisible(false);
+            updateDesktopHiddenWindows();
+            desktopShell.updateTaskbar();
+        }
+        if (!tappedTask.nativeTask) requestTextInput(true);
+    }
+
+    public void onMobileWineTap(AppTask task) {
+        if (released || mode != DisplayMode.MOBILE) return;
+        if (openTaskId == null) return;
+        if (task != null && !task.taskId.equals(openTaskId)) return;
+        requestTextInput(true);
+    }
+
+    public boolean requestTextInput(boolean showKeyboard) {
+        if (released) return false;
+        View target = null;
+        if (mode == DisplayMode.MOBILE) {
+            if (openTaskId != null) {
+                TaskHost host = hosts.get(openTaskId);
+                if (host instanceof WineTaskHost) target = ((WineTaskHost)host).getInputView();
+            }
+        }
+        else if (openTaskId == null) {
+            target = inputControlsView != null && inputControlsView.getVisibility() == View.VISIBLE ? inputControlsView : touchpadView;
+        }
+        if (target == null) return false;
+        if (showKeyboard) XTextInput.showSoftKeyboard(target);
+        else {
+            target.setFocusableInTouchMode(true);
+            target.requestFocus();
+        }
+        return true;
+    }
+
+    public boolean showKeyboard() {
+        return requestTextInput(true);
+    }
+
+    private AppTask findTaskAtPoint(int virtualX, int virtualY) {
+        try (XLock lock = xServer.lock(XServer.Lockable.WINDOW_MANAGER)) {
+            Window pointWindow = xServer.windowManager.findPointWindow((short)virtualX, (short)virtualY);
+            if (pointWindow == null) return null;
+            Window top = pointWindow.getAppTopLevelWindow();
+            if (top == null || top == xServer.windowManager.rootWindow || top.isWineShellWindow()) return null;
+            return taskManager.getTaskForWindow(top.id);
+        }
+    }
+
     private boolean shouldDragWindowTitleBar(int virtualX, int virtualY) {
         if (mode != DisplayMode.DESKTOP || openTaskId != null || released) return false;
-        if (desktopShell.getVisibility() != View.VISIBLE) return false;
+        if (desktopShellSuppressed || desktopShell.getVisibility() != View.VISIBLE) return false;
         try (XLock lock = xServer.lock(XServer.Lockable.WINDOW_MANAGER)) {
             ArrayList<AppTask> tasks = taskManager.getRunningTasks();
             for (int i = tasks.size() - 1; i >= 0; i--) {
                 AppTask task = tasks.get(i);
+                if (task.minimized) continue;
                 for (int id : task.getWindowIds()) {
                     Window window = xServer.windowManager.getWindow(id);
-                    if (window == null || window.isDesktopWindow() || !window.attributes.isMapped()) continue;
+                    if (window == null || window.isWineShellWindow() || !window.attributes.isMapped()) continue;
                     int x = window.getRootX();
                     int y = window.getRootY();
                     int w = window.getWidth();
@@ -509,6 +692,7 @@ public class DisplayController implements AppTaskManager.Listener {
             pendingExecFocus = false;
             focusOrOpenTask(task);
         }
+        updateDesktopHiddenWindows();
         refreshLaunchers(false);
         desktopShell.updateTaskbar();
     }
@@ -523,6 +707,7 @@ public class DisplayController implements AppTaskManager.Listener {
                 else host.updateSlot(task, null);
             }
         }
+        updateDesktopHiddenWindows();
         desktopShell.updateTaskbar();
         if (mobileLauncher.getVisibility() == View.VISIBLE) mobileLauncher.refresh();
     }
@@ -531,9 +716,12 @@ public class DisplayController implements AppTaskManager.Listener {
     public void onTaskRemoved(AppTask task) {
         if (released || task == null) return;
         if (task.taskId.equals(openTaskId)) closeTaskInternal(false);
+        if (task.taskId.equals(desktopActiveTaskId)) desktopActiveTaskId = null;
         TaskHost host = hosts.remove(task.taskId);
         if (host != null) host.release();
         if (pendingOpenTaskId != null && pendingOpenTaskId.equals(task.taskId)) pendingOpenTaskId = null;
+        desktopShell.setIconsVisible(!desktopShellSuppressed && desktopActiveTaskId == null);
+        updateDesktopHiddenWindows();
         refreshLaunchers(false);
         desktopShell.updateTaskbar();
     }
@@ -555,6 +743,11 @@ public class DisplayController implements AppTaskManager.Listener {
             TaskHost host = hosts.get(task.taskId);
             if (host != null && geometryChanged) updateTaskSlot(task, host);
         }
+        if (task.taskId.equals(desktopActiveTaskId) && !task.hasWindows()) {
+            desktopActiveTaskId = null;
+            desktopShell.setIconsVisible(!desktopShellSuppressed);
+        }
+        updateDesktopHiddenWindows();
         desktopShell.updateTaskbar();
         if (mobileLauncher.getVisibility() == View.VISIBLE) mobileLauncher.refresh();
     }
@@ -577,7 +770,12 @@ public class DisplayController implements AppTaskManager.Listener {
         hosts.clear();
         taskManager.release();
         touchpadView.setDragInterceptor(null);
+        touchpadView.setTextInputTrigger(null);
         touchpadView.setLongPressRightClickEnabled(false);
+        touchpadView.setContentBottomInset(0);
+        renderer.setContentBottomInset(0);
+        renderer.clearHiddenWindowIds();
+        xServer.getTextInjector().clear();
         rootView.removeView(desktopShell);
         rootView.removeView(mobileLauncher);
         rootView.removeView(taskOverlay);

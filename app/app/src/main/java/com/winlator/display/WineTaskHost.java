@@ -16,11 +16,16 @@ public class WineTaskHost extends TaskHostChrome implements TaskHost {
         content.addView(inputRouter, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         inputRouter.setSession(task, null, controller.getLayoutPolicy(), controller.getContentBounds(),
                 (t, dx, dy) -> controller.onFloatingDrag(t, dx, dy));
+        inputRouter.setTapListener(() -> controller.onMobileWineTap(task));
     }
 
     @Override
     public View getView() {
         return root;
+    }
+
+    public View getInputView() {
+        return inputRouter;
     }
 
     @Override

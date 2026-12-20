@@ -255,9 +255,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     flags[0] = true;
                 }
 
-                if (flags[1] && window.attributes.isViewable() && window.isDesktopWindow()) {
-                    window.attributes.setViewable(false);
-                    if (window.attributes.isEnabled()) window.disableAllDescendants();
+                if (window.attributes.isViewable() && window.isWineShellWindow()) {
+                    if (flags[1] && window.isDesktopWindow()) {
+                        window.attributes.setViewable(false);
+                        if (window.attributes.isEnabled()) window.disableAllDescendants();
+                    }
+                    else if (container != null) {
+                        window.attributes.setViewable(false);
+                        window.attributes.setEnabled(false);
+                    }
                 }
 
                 if (win32AppWorkarounds != null) win32AppWorkarounds.applyWindowWorkarounds(window);
@@ -304,9 +310,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         if (hasFocus) {
             if (capturePointerOnExternalMouse) {
-                // Captured events are delivered to the focused view.
-                View captureView = inputControlsView.getVisibility() == View.VISIBLE ? inputControlsView : touchpadView;
-                if (captureView.requestFocus()) captureView.requestPointerCapture();
+                boolean taskOverlayActive = displayController != null && displayController.getOpenTaskId() != null;
+                boolean mobileLauncherActive = displayController != null && displayController.getMode() == DisplayMode.MOBILE;
+                if (!taskOverlayActive && !mobileLauncherActive) {
+                    // Captured events are delivered to the focused view.
+                    View captureView = inputControlsView.getVisibility() == View.VISIBLE ? inputControlsView : touchpadView;
+                    if (captureView.requestFocus()) captureView.requestPointerCapture();
+                }
             }
 
             if (winHandler != null && clipboardManager != null && clipboardManager.hasPrimaryClip()) {
@@ -369,7 +379,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         final GLRenderer renderer = xServerView.getRenderer();
         switch (item.getItemId()) {
             case R.id.menu_item_keyboard:
-                AppUtils.showKeyboard(this);
+                if (displayController == null || !displayController.showKeyboard()) AppUtils.showKeyboard(this);
                 drawerLayout.closeDrawers();
                 break;
             case R.id.menu_item_input_controls:

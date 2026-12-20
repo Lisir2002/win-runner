@@ -28,6 +28,7 @@ public class AppTask {
     public Bitmap preview;
     public long lastActiveTime;
     public boolean nativeTask;
+    public boolean minimized;
 
     private final ArrayList<Integer> windowIds = new ArrayList<>();
     private final ArrayList<Integer> allWindowIds = new ArrayList<>();
