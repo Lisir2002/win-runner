@@ -198,29 +198,9 @@ public class DisplayController implements AppTaskManager.Listener {
         return new RectF(contentBounds);
     }
 
-    /** 桌面空白区域按绝对坐标定位指针，避免触控板增量模型导致指针不跟手。 */
-    public void movePointerToScreenPoint(float screenX, float screenY) {
-        if (touchpadView != null) touchpadView.movePointerToScreenPoint(screenX, screenY);
-    }
-
-    public void pressLeftButton() {
-        if (touchpadView != null) touchpadView.pressLeftButton();
-    }
-
-    public void releaseLeftButton() {
-        if (touchpadView != null) touchpadView.releaseLeftButton();
-    }
-
-    public void pressRightButton() {
-        if (touchpadView != null) touchpadView.pressRightButton();
-    }
-
-    public void releaseRightButton() {
-        if (touchpadView != null) touchpadView.releaseRightButton();
-    }
-
-    public boolean handleExternalMouseEvent(MotionEvent event) {
-        return touchpadView != null && touchpadView.onExternalMouseEvent(event);
+    /** 桌面空白区域的触摸交给触控板，与窗口态共用相对移动、轻点、长按右键和滚轮手势。 */
+    public boolean forwardTouchEvent(MotionEvent event) {
+        return touchpadView != null && touchpadView.onTouchEvent(event);
     }
 
     /** 首次进入桌面时把指针放到虚拟屏幕中心，避免停在左上角。 */
@@ -768,7 +748,6 @@ public class DisplayController implements AppTaskManager.Listener {
         int pointerX = xServer.pointer.getClampedX();
         int pointerY = xServer.pointer.getClampedY();
         AppTask tappedTask = findTaskAtPoint(pointerX, pointerY);
-        if (tappedTask == null) tappedTask = findTaskAtPoint(virtualX, virtualY);
         if (tappedTask == null) return;
         if (!tappedTask.taskId.equals(desktopActiveTaskId) || tappedTask.minimized) {
             desktopActiveTaskId = tappedTask.taskId;

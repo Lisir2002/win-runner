@@ -14,7 +14,6 @@ import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
-import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -59,13 +58,6 @@ public class DesktopShellView extends FrameLayout {
     private Bitmap sourceWallpaper;
     private boolean activeTaskVisible;
     private boolean wallpaperVisible = true;
-    private boolean touchActive;
-    private boolean touchLongPressRight;
-    private float touchStartX;
-    private float touchStartY;
-    private long touchStartTime;
-    private final Runnable longPressRunnable = this::triggerLongPressRight;
-    private static final long LONG_PRESS_MILLIS = 520;
 
     private String selectedAppId = null;
     private String lastTapAppId = null;
@@ -226,64 +218,8 @@ public class DesktopShellView extends FrameLayout {
     }
 
     private boolean handleDesktopTouch(View view, MotionEvent event) {
-        int action = event.getActionMasked();
         if (activeTaskVisible) return false;
-        if (event.isFromSource(InputDevice.SOURCE_MOUSE) && controller.handleExternalMouseEvent(event)) {
-            return true;
-        }
-        switch (action) {
-            case MotionEvent.ACTION_DOWN:
-                touchActive = true;
-                touchStartX = event.getX();
-                touchStartY = event.getY();
-                touchStartTime = System.currentTimeMillis();
-                touchLongPressRight = false;
-                controller.movePointerToScreenPoint(event.getX(), event.getY());
-                scheduleLongPress();
-                return true;
-            case MotionEvent.ACTION_MOVE:
-                if (!touchActive) return false;
-                controller.movePointerToScreenPoint(event.getX(), event.getY());
-                if (Math.hypot(event.getX() - touchStartX, event.getY() - touchStartY) > 10) {
-                    cancelLongPressTimer();
-                }
-                return true;
-            case MotionEvent.ACTION_UP:
-                if (!touchActive) return false;
-                cancelLongPressTimer();
-                controller.movePointerToScreenPoint(event.getX(), event.getY());
-                boolean isTap = System.currentTimeMillis() - touchStartTime < 200
-                        && Math.hypot(event.getX() - touchStartX, event.getY() - touchStartY) < 10;
-                if (!touchLongPressRight && isTap) {
-                    controller.pressLeftButton();
-                    handler.postDelayed(controller::releaseLeftButton, 30);
-                }
-                touchActive = false;
-                return true;
-            case MotionEvent.ACTION_CANCEL:
-                cancelLongPressTimer();
-                controller.releaseLeftButton();
-                controller.releaseRightButton();
-                touchActive = false;
-                return true;
-            default:
-                return true;
-        }
-    }
-
-    private void scheduleLongPress() {
-        handler.removeCallbacks(longPressRunnable);
-        handler.postDelayed(longPressRunnable, LONG_PRESS_MILLIS);
-    }
-
-    private void cancelLongPressTimer() {
-        handler.removeCallbacks(longPressRunnable);
-    }
-
-    private void triggerLongPressRight() {
-        touchLongPressRight = true;
-        controller.pressRightButton();
-        handler.postDelayed(controller::releaseRightButton, 50);
+        return controller.forwardTouchEvent(event);
     }
 
     public void setIconsVisible(boolean visible) {
@@ -333,8 +269,6 @@ public class DesktopShellView extends FrameLayout {
 
     public void setDesktopActive(boolean active) {
         activeTaskVisible = active;
-        touchActive = false;
-        cancelLongPressTimer();
     }
 
     public void setWallpaperVisible(boolean visible) {
@@ -785,6 +719,5 @@ public class DesktopShellView extends FrameLayout {
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         handler.removeCallbacks(clockUpdater);
-        cancelLongPressTimer();
     }
 }
