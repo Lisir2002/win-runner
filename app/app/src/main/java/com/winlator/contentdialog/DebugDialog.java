@@ -12,8 +12,11 @@ import com.winlator.MainActivity;
 import com.winlator.R;
 import com.winlator.core.AppUtils;
 import com.winlator.core.Callback;
+import com.winlator.core.LogManager;
 import com.winlator.core.UnitUtils;
 import com.winlator.widget.LogView;
+
+import java.io.File;
 
 public class DebugDialog extends ContentDialog implements Callback<String> {
     private final LogView logView;
@@ -41,8 +44,17 @@ public class DebugDialog extends ContentDialog implements Callback<String> {
         });
 
         if (MainActivity.DEBUG_MODE && logView.isSaveToFile()) pauseButton.callOnClick();
-        toolbarView.findViewById(R.id.BTExport).setOnClickListener((v) -> logView.exportToFile());
+        toolbarView.findViewById(R.id.BTExport).setOnClickListener((v) -> {
+            File exported = LogManager.exportToPublicDocument();
+            if (exported != null) {
+                AppUtils.showToast(context, context.getString(R.string.logs_exported_to) + " " + exported.getPath());
+            }
+        });
         llBottomBarPanel.addView(toolbarView);
+
+        for (String line : LogManager.recentText().split("\n")) {
+            if (!line.isEmpty()) logView.append(line);
+        }
     }
 
     @Override

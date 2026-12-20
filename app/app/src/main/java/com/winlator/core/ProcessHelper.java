@@ -68,10 +68,13 @@ public abstract class ProcessHelper {
     }
 
     public static int exec(String command, EnvVars envVars, File workingDir, Callback<Integer> terminationCallback) {
+        return exec(command, envVars, workingDir, terminationCallback, resolveTag(command));
+    }
+
+    private static int exec(String command, EnvVars envVars, File workingDir, Callback<Integer> terminationCallback, String tag) {
         int pid = -1;
         try {
             ProcessBuilder processBuilder = (new ProcessBuilder(splitCommand(command))).directory(workingDir);
-            if (debugCallbacks.isEmpty()) processBuilder.redirectOutput(new File("/dev/null")).redirectErrorStream(true);
 
             Map<String, String> environment = processBuilder.environment();
             for (String name : envVars) environment.put(name, envVars.get(name));
@@ -82,18 +85,24 @@ public abstract class ProcessHelper {
             pid = pidField.getInt(process);
             pidField.setAccessible(false);
 
-            if (!debugCallbacks.isEmpty()) {
-                createDebugThread(process.getInputStream());
-                createDebugThread(process.getErrorStream());
-            }
+            createDebugThread(tag, process.getInputStream(), false);
+            createDebugThread(tag, process.getErrorStream(), true);
 
-            if (terminationCallback != null) createWaitForThread(process, terminationCallback);
+            if (terminationCallback != null) createWaitForThread(process, terminationCallback, tag);
         }
-        catch (Exception e) {}
+        catch (Exception e) {
+            LogManager.e(tag, "spawn process failed: " + e.getMessage(), e);
+        }
         return pid;
     }
 
-    private static void createDebugThread(final InputStream inputStream) {
+    private static String resolveTag(String command) {
+        String[] parts = splitCommand(command);
+        if (parts.length == 0) return "proc";
+        return FileUtils.getName(parts[0]);
+    }
+
+    private static void createDebugThread(final String tag, final InputStream inputStream, final boolean errorStream) {
         Executors.newSingleThreadExecutor().execute(() -> {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream))) {
                 String line;
@@ -102,21 +111,25 @@ public abstract class ProcessHelper {
                         if (!debugCallbacks.isEmpty()) {
                             for (Callback<String> callback : debugCallbacks) callback.call(line);
                         }
-                        else if (MainActivity.DEBUG_MODE) System.out.println(line);
                     }
+                    LogManager.logProcessLine(tag, line, errorStream);
+                    if (MainActivity.DEBUG_MODE) System.out.println(line);
                 }
             }
             catch (IOException e) {}
         });
     }
 
-    private static void createWaitForThread(java.lang.Process process, final Callback<Integer> terminationCallback) {
+    private static void createWaitForThread(java.lang.Process process, final Callback<Integer> terminationCallback, final String tag) {
         Executors.newSingleThreadExecutor().execute(() -> {
             try {
                 int status = process.waitFor();
+                LogManager.recordExitEvent(tag, status, "process exited");
                 terminationCallback.call(status);
             }
-            catch (InterruptedException e) {}
+            catch (InterruptedException e) {
+                LogManager.w(tag, "wait for process interrupted", e);
+            }
         });
     }
 

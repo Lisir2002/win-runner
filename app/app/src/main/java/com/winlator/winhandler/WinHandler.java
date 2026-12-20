@@ -8,6 +8,7 @@ import com.winlator.core.Callback;
 import com.winlator.core.DefaultVersion;
 import com.winlator.core.FileUtils;
 import com.winlator.core.GeneralComponents;
+import com.winlator.core.LogManager;
 import com.winlator.core.StringUtils;
 import com.winlator.xserver.XServer;
 
@@ -293,6 +294,7 @@ public class WinHandler {
 
     public void stop() {
         running = false;
+        LogManager.i("winhandler", "stopping");
 
         if (socket != null) {
             socket.close();
@@ -314,6 +316,7 @@ public class WinHandler {
         switch (requestCode) {
             case RequestCodes.INIT: {
                 initReceived = true;
+                LogManager.i("winhandler", "guest init received");
 
                 synchronized (actions) {
                     actions.notify();
@@ -432,6 +435,7 @@ public class WinHandler {
         }
 
         running = true;
+        LogManager.i("winhandler", "starting UDP control channel on port " + SERVER_PORT);
         startSendThread();
         Executors.newSingleThreadExecutor().execute(() -> {
             try {
@@ -449,7 +453,9 @@ public class WinHandler {
                     }
                 }
             }
-            catch (IOException e) {}
+            catch (IOException e) {
+                if (running) LogManager.e("winhandler", "control channel receive error: " + e.getMessage(), e);
+            }
         });
     }
 

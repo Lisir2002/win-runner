@@ -3,6 +3,7 @@ package com.winlator.xenvironment;
 import android.content.Context;
 
 import com.winlator.core.FileUtils;
+import com.winlator.core.LogManager;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -54,11 +55,27 @@ public class XEnvironment implements Iterable<EnvironmentComponent> {
 
     public void startEnvironmentComponents() {
         FileUtils.clear(getTmpDir());
-        for (EnvironmentComponent environmentComponent : this) environmentComponent.start();
+        for (EnvironmentComponent environmentComponent : this) {
+            try {
+                environmentComponent.start();
+                LogManager.i("environment", "component started: " + environmentComponent.getClass().getSimpleName());
+            }
+            catch (Throwable t) {
+                LogManager.recordThrowable("environment", t);
+            }
+        }
     }
 
     public void stopEnvironmentComponents() {
-        for (EnvironmentComponent environmentComponent : this) environmentComponent.stop();
+        for (EnvironmentComponent environmentComponent : this) {
+            try {
+                environmentComponent.stop();
+                LogManager.i("environment", "component stopped: " + environmentComponent.getClass().getSimpleName());
+            }
+            catch (Throwable t) {
+                LogManager.w("environment", "component stop failed: " + environmentComponent.getClass().getSimpleName(), t);
+            }
+        }
     }
 
     public void onPause() {

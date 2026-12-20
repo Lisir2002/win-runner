@@ -24,6 +24,7 @@ import androidx.preference.PreferenceManager;
 import com.winlator.MainActivity;
 import com.winlator.R;
 import com.winlator.XServerDisplayActivity;
+import com.winlator.core.LogManager;
 
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -77,6 +78,7 @@ public class ForegroundService extends Service {
         sessionActive.set(true);
         isSessionInBackground = false;
         Log.d(TAG, "startSession");
+        LogManager.i("service", "background session started");
         updateForegroundState(ctx);
     }
 
@@ -88,6 +90,7 @@ public class ForegroundService extends Service {
         }
         isSessionInBackground = true;
         Log.d(TAG, "onPauseSession");
+        LogManager.i("service", "session moved to background");
         updateForegroundState(ctx);
     }
 
@@ -99,6 +102,7 @@ public class ForegroundService extends Service {
         }
         isSessionInBackground = false;
         Log.d(TAG, "onResumeSession");
+        LogManager.i("service", "session returned to foreground");
         if (instance != null) {
             instance.releaseWakeLock();
         }
@@ -113,6 +117,7 @@ public class ForegroundService extends Service {
             instance.releaseWakeLock();
         }
         updateForegroundState(ctx);
+        LogManager.i("service", "background session stopped");
         Log.d(TAG, "Stopping session in keep-alive services. Request by: " +
                 Objects.requireNonNull(ctx.getClass().getName()));
     }

@@ -60,6 +60,7 @@ import com.winlator.core.FileUtils;
 import com.winlator.core.GeneralComponents;
 import com.winlator.core.KeyValueSet;
 import com.winlator.core.LocaleHelper;
+import com.winlator.core.LogManager;
 import com.winlator.core.ModuleManager;
 import com.winlator.core.PreloaderDialog;
 import com.winlator.core.ProcessHelper;
@@ -181,10 +182,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         NavigationView navigationView = findViewById(R.id.NavigationView);
         ProcessHelper.removeAllDebugCallbacks();
-        boolean enableLogs = preferences.getBoolean("enable_wine_debug", false) || preferences.getInt("box64_logs", 0) >= 1;
-        if (enableLogs) ProcessHelper.addDebugCallback(debugDialog = new DebugDialog(this));
+        ProcessHelper.addDebugCallback(debugDialog = new DebugDialog(this));
         Menu menu = navigationView.getMenu();
-        menu.findItem(R.id.menu_item_logs).setVisible(enableLogs);
+        menu.findItem(R.id.menu_item_logs).setVisible(true);
         navigationView.setNavigationItemSelectedListener(this);
 
         rootFS = RootFS.find(this);
@@ -256,6 +256,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             this.dxwrapperConfig = DXWrappers.parseConfigs(dxwrapper, dxwrapperConfig);
         }
 
+        LogManager.beginSession("container=" + (container != null ? container.getName() : "wineprefix-gen")
+                + " shortcut=" + (shortcut != null ? shortcut.name : "-")
+                + " gpu=" + graphicsDriver + " audio=" + audioDriver + " dxwrapper=" + dxwrapper
+                + " screen=" + screenInfo + " dpi=" + derivedDpi);
+
         preloaderDialog.show(R.string.starting_up);
 
         inputControlsManager = new InputControlsManager(this);
@@ -270,6 +275,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             @Override
             public void onMapWindow(Window window) {
+                LogManager.d("xwindow", "map id=" + window.id + " class=" + window.getClassName());
                 if (!flags[0] && window.isRenderable() && !window.getClassName().isEmpty()) {
                     updateCursorVisibility();
                     preloaderDialog.closeOnUiThread();
@@ -287,6 +293,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             @Override
             public void onUnmapWindow(Window window) {
+                LogManager.d("xwindow", "unmap id=" + window.id);
                 appWindowIds.remove(window.id);
                 changeFrameRatingVisibility(window, false);
             }
@@ -346,6 +353,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     @Override
     public void onResume() {
         super.onResume();
+        LogManager.i("session", "resumed");
         if (environment != null) {
             xServerView.onResume();
             environment.onResume();
@@ -355,6 +363,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     public void onPause() {
+        LogManager.i("session", "paused");
         if (imeController != null) imeController.handlePauseOrFocusLost();
         ForegroundService.onPauseSession(this);
         super.onPause();
@@ -372,6 +381,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     protected void onDestroy() {
+        LogManager.i("session", "destroyed");
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
         ForegroundService.stopSession(this);
@@ -451,6 +461,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     private void rebuildSession() {
         if (isFinishing()) return;
+        LogManager.i("session", "session rebuild requested");
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
         AppUtils.restartActivity(this);
@@ -556,6 +567,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
 
     private void exit() {
+        LogManager.i("session", "session exit requested");
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
 
@@ -639,6 +651,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         boolean enableWineDebug = preferences.getBoolean("enable_wine_debug", false);
         String wineDebugChannels = preferences.getString("wine_debug_channels", SettingsFragment.DEFAULT_WINE_DEBUG_CHANNELS);
         envVars.put("WINEDEBUG", enableWineDebug && !wineDebugChannels.isEmpty() ? "+"+wineDebugChannels.replace(",", ",+") : "-all");
+        LogManager.i("wine", "WINEDEBUG=" + envVars.get("WINEDEBUG"));
 
         FileUtils.clear(rootFS.getTmpDir());
 
@@ -693,7 +706,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
 
         guestProgramLauncherComponent.setEnvVars(envVars);
-        guestProgramLauncherComponent.setTerminationCallback((status) -> exit());
+        guestProgramLauncherComponent.setTerminationCallback((status) -> {
+            LogManager.recordExitEvent("guest", status, "box64 guest process exited");
+            exit();
+        });
         environment.addComponent(guestProgramLauncherComponent);
 
         if (isGenerateWineprefix()) {

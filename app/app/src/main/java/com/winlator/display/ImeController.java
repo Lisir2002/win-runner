@@ -11,6 +11,8 @@ import android.os.ResultReceiver;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 
+import com.winlator.core.LogManager;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -70,6 +72,7 @@ public class ImeController {
 
     private void setState(State newState) {
         if (state == newState) return;
+        LogManager.i("ime", state.name() + " -> " + newState.name());
         state = newState;
         List<Listener> snapshot = new ArrayList<>(listeners);
         for (Listener listener : snapshot) listener.onStateChanged(newState);
