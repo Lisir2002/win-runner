@@ -30,7 +30,6 @@ import com.winlator.container.Container;
 import com.winlator.core.AppUtils;
 import com.winlator.core.UnitUtils;
 import com.winlator.renderer.GLRenderer;
-import com.winlator.renderer.ViewTransformation;
 import com.winlator.widget.InputControlsView;
 import com.winlator.widget.TouchpadView;
 import com.winlator.widget.XServerView;
@@ -229,31 +228,6 @@ public class DisplayController implements AppTaskManager.Listener {
         if (xServer.pointer.getX() == 0 && xServer.pointer.getY() == 0) {
             xServer.pointer.setPosition(xServer.screenInfo.width / 2, xServer.screenInfo.height / 2);
         }
-    }
-
-    public float getCursorScale() {
-        return renderer.getCursorScale();
-    }
-
-    /** 将 XServer 指针虚拟坐标换算为当前根视图上的屏幕坐标，视口规则与触控板 xform 保持一致。 */
-    public float[] getPointerScreenPoint() {
-        int width = rootView.getWidth() > 0 ? rootView.getWidth() : AppUtils.getScreenWidth();
-        int height = rootView.getHeight() > 0 ? rootView.getHeight() : AppUtils.getScreenHeight();
-        int inset = renderer.getContentBottomInset();
-        int innerWidth = xServer.screenInfo.width;
-        int innerHeight = xServer.screenInfo.height;
-        float availableHeight = Math.max(1, height - inset);
-        ViewTransformation transformation = new ViewTransformation();
-        transformation.update(width, Math.round(availableHeight), innerWidth, innerHeight);
-        short virtualX = xServer.pointer.getClampedX();
-        short virtualY = xServer.pointer.getClampedY();
-        if (renderer.isFullscreen()) {
-            return new float[]{virtualX * transformation.aspect, virtualY * transformation.aspect};
-        }
-        return new float[]{
-                transformation.viewOffsetX + virtualX * transformation.aspect,
-                transformation.viewOffsetY + virtualY * transformation.aspect
-        };
     }
 
     public void setInitialShellSuppressed(boolean suppressed) {

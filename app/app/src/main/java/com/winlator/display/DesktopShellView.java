@@ -5,10 +5,7 @@ import android.content.Context;
 import android.content.res.AssetManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
@@ -25,14 +22,12 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
 import android.widget.HorizontalScrollView;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.winlator.R;
-import com.winlator.xserver.Pointer;
 
 import java.io.InputStream;
 import com.winlator.core.UnitUtils;
@@ -61,9 +56,7 @@ public class DesktopShellView extends FrameLayout {
     private final LinearLayout startMenuList;
     private final EditText searchInput;
     private final View scrim;
-    private final CursorView cursorView;
     private Bitmap sourceWallpaper;
-    private Pointer.OnPointerMotionListener pointerListener;
     private boolean activeTaskVisible;
     private boolean wallpaperVisible = true;
     private boolean touchActive;
@@ -218,19 +211,6 @@ public class DesktopShellView extends FrameLayout {
         menuParams.leftMargin = (int)UnitUtils.dpToPx(8);
         menuParams.bottomMargin = (int)UnitUtils.dpToPx(TASKBAR_HEIGHT_DP + 8);
         addView(startMenu, menuParams);
-
-        cursorView = new CursorView(controller.getActivity());
-        cursorView.setClickable(false);
-        cursorView.setFocusable(false);
-        addView(cursorView, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        pointerListener = new Pointer.OnPointerMotionListener() {
-            @Override
-            public void onPointerMove(short x, short y) {
-                handler.post(cursorView::invalidate);
-            }
-        };
-        controller.getXServer().pointer.addOnPointerMotionListener(pointerListener);
     }
 
     private TextView createBarButton(String text, int widthDp, int color) {
@@ -799,7 +779,6 @@ public class DesktopShellView extends FrameLayout {
         handler.post(clockUpdater);
         controller.centerPointerIfNeeded();
         loadWallpaper();
-        cursorView.invalidate();
     }
 
     @Override
@@ -807,30 +786,5 @@ public class DesktopShellView extends FrameLayout {
         super.onDetachedFromWindow();
         handler.removeCallbacks(clockUpdater);
         cancelLongPressTimer();
-        if (pointerListener != null) controller.getXServer().pointer.removeOnPointerMotionListener(pointerListener);
-    }
-
-    private class CursorView extends View {
-        private final Bitmap cursorBitmap;
-        private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        private final RectF destination = new RectF();
-
-        CursorView(Context context) {
-            super(context);
-            BitmapFactory.Options options = new BitmapFactory.Options();
-            options.inScaled = false;
-            cursorBitmap = BitmapFactory.decodeResource(getResources(), R.drawable.cursor, options);
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            if (cursorBitmap == null) return;
-            float[] point = controller.getPointerScreenPoint();
-            float scale = controller.getCursorScale();
-            destination.set(point[0], point[1],
-                    point[0] + cursorBitmap.getWidth() * scale,
-                    point[1] + cursorBitmap.getHeight() * scale);
-            canvas.drawBitmap(cursorBitmap, null, destination, bitmapPaint);
-        }
     }
 }

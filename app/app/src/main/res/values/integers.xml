@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <integer name="cursor_hotspot_x">1</integer>
+    <integer name="cursor_hotspot_y">1</integer>
+</resources>

@@ -55,6 +55,8 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private Drawable wallpaperDrawable;
     public final ViewTransformation viewTransformation = new ViewTransformation();
     private final Drawable rootCursorDrawable;
+    private int rootCursorHotspotX;
+    private int rootCursorHotspotY;
     private final ArrayList<RenderableWindow> renderableWindows = new ArrayList<>();
     private boolean forceWindowsFullscreen;
     private boolean fullscreen = false;
@@ -480,7 +482,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             if (cursor != null) {
                 if (cursor.isVisible()) renderCursorDrawable(cursor.cursorImage, x - cursor.hotSpotX, y - cursor.hotSpotY);
             }
-            else renderCursorDrawable(rootCursorDrawable, x, y);
+            else renderCursorDrawable(rootCursorDrawable, x - rootCursorHotspotX, y - rootCursorHotspotY);
         }
 
         quadVertices.disable();
@@ -496,7 +498,18 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inScaled = false;
         Bitmap bitmap = BitmapFactory.decodeResource(context.getResources(), R.drawable.cursor, options);
+        if (bitmap != null) {
+            // 配套资源记录默认箭头尖位置；协议光标继续使用各自的 hotSpotX/hotSpotY。
+            rootCursorHotspotX = clampHotspot(
+                    context.getResources().getInteger(R.integer.cursor_hotspot_x), bitmap.getWidth());
+            rootCursorHotspotY = clampHotspot(
+                    context.getResources().getInteger(R.integer.cursor_hotspot_y), bitmap.getHeight());
+        }
         return Drawable.fromBitmap(bitmap);
+    }
+
+    private static int clampHotspot(int hotspot, int size) {
+        return Math.max(0, Math.min(hotspot, Math.max(0, size - 1)));
     }
 
     private void updateScene() {
