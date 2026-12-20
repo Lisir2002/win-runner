@@ -29,6 +29,7 @@ public class AppDescriptor {
     public Bitmap resolvedIcon;
     public boolean iconLoading;
     public boolean builtin;
+    public boolean internal;
 
     public AppDescriptor(String appId, String name, Kind kind, Presentation presentation, int iconResId,
                          String executable, String arguments, String wmClass, String nativePageId, String sourcePath) {
@@ -50,6 +51,10 @@ public class AppDescriptor {
 
     public boolean isBuiltin() {
         return builtin || appId != null && appId.startsWith("builtin:");
+    }
+
+    public boolean isInternal() {
+        return internal;
     }
 
     public boolean isNativePageAvailable() {

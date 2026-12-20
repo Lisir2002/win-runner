@@ -4,6 +4,7 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.view.Gravity;
 import android.view.MenuItem;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -168,6 +169,28 @@ public class DisplayController implements AppTaskManager.Listener {
         int topBar = (int)UnitUtils.dpToPx(TaskHost.TOP_BAR_DP);
         contentBounds.set(0, 0, Math.max(1, width), Math.max(1, height - topBar));
         return new RectF(contentBounds);
+    }
+
+    /** 桌面壳未覆盖的背景区域转发到触控板，使桌面态也能移动 XServer 指针。 */
+    public void forwardTouchEvent(MotionEvent event) {
+        if (touchpadView != null && touchpadView.isEnabled()) touchpadView.onTouchEvent(event);
+    }
+
+    /** 将 XServer 指针虚拟坐标换算为当前根视图上的屏幕坐标，供壳层光标绘制。 */
+    public float[] getPointerScreenPoint() {
+        int width = rootView.getWidth() > 0 ? rootView.getWidth() : AppUtils.getScreenWidth();
+        int height = rootView.getHeight() > 0 ? rootView.getHeight() : AppUtils.getScreenHeight();
+        int inset = renderer.getContentBottomInset();
+        int innerWidth = xServer.screenInfo.width;
+        int innerHeight = xServer.screenInfo.height;
+        float availableHeight = Math.max(1, height - inset);
+        float aspect = Math.min((float)width / Math.max(1, innerWidth), availableHeight / Math.max(1, innerHeight));
+        float offsetX = (width - innerWidth * aspect) / 2f;
+        float offsetY = (availableHeight - innerHeight * aspect) / 2f;
+        return new float[]{
+                offsetX + xServer.pointer.getClampedX() * aspect,
+                offsetY + xServer.pointer.getClampedY() * aspect
+        };
     }
 
     public void setInitialShellSuppressed(boolean suppressed) {

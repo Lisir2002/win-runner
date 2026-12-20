@@ -15,8 +15,8 @@ android {
         minSdkVersion 26
         targetSdkVersion 28
         // 版本规则：major.minor.patch；versionCode = major*100000 + minor*1000 + patch
-        versionCode 102002
-        versionName "1.2.2"
+        versionCode 102003
+        versionName "1.2.3"
     }
 
     signingConfigs {

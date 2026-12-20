@@ -130,6 +130,10 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     }
 
     /** 为底部任务栏预留工作区，渲染视口与触摸坐标使用相同高度。 */
+    public int getContentBottomInset() {
+        return contentBottomInset;
+    }
+
     public void setContentBottomInset(int insetPx) {
         int value = Math.max(0, insetPx);
         if (contentBottomInset == value) return;

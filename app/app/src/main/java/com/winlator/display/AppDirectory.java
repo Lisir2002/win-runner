@@ -64,6 +64,25 @@ public class AppDirectory {
         apps.add(app);
     }
 
+    private static boolean isInternalWineApp(String name, String executable, String arguments) {
+        String normalizedName = name != null ? name.toLowerCase(Locale.ROOT) : "";
+        String normalizedExecutable = basename(executable).toLowerCase(Locale.ROOT);
+        String normalizedArguments = arguments != null ? arguments.toLowerCase(Locale.ROOT) : "";
+        if (normalizedName.contains("wine gecko") || normalizedName.contains("wine mono")
+                || normalizedName.contains("internet explorer") || normalizedName.contains("wordpad")
+                || normalizedName.contains("winemine") || normalizedName.contains("gpuinfo")
+                || normalizedName.contains("test direct3d") || normalizedName.equals("computer")) {
+            return true;
+        }
+        if (normalizedExecutable.equals("iexplore.exe") || normalizedExecutable.equals("write.exe")
+                || normalizedExecutable.equals("winemine.exe") || normalizedExecutable.equals("gpuinfo.exe")
+                || normalizedExecutable.equals("testd3d.exe")) {
+            return true;
+        }
+        return normalizedExecutable.equals("control.exe")
+                && (normalizedArguments.contains("install_mono") || normalizedArguments.contains("install_gecko"));
+    }
+
     private void addSystemApps(LinkedHashSet<String> seenIds, LinkedHashSet<String> seenTargets) {
         addApp(new AppDescriptor("system:files", context.getString(R.string.app_files), AppDescriptor.Kind.SYSTEM,
                 AppDescriptor.Presentation.NATIVE, R.drawable.ic_app_files,
@@ -189,6 +208,7 @@ public class AppDirectory {
             String appId = "ext:desktop:" + name.toLowerCase(Locale.ROOT);
             AppDescriptor app = new AppDescriptor(appId, name, AppDescriptor.Kind.EXTERNAL, AppDescriptor.Presentation.WINE_WINDOW,
                     0, shortcut.path, shortcut.getExtra("execArgs"), shortcut.wmClass, null, file.getAbsolutePath());
+            app.internal = isInternalWineApp(name, shortcut.path, shortcut.getExtra("execArgs"));
             if (shortcut.icon != null) app.resolvedIcon = shortcut.icon;
             if (shortcut.iconFile != null) app.iconPath = shortcut.iconFile.getAbsolutePath();
             addApp(app, seenIds, seenTargets);
@@ -206,6 +226,7 @@ public class AppDirectory {
             String appId = "ext:lnk:" + file.getAbsolutePath().toLowerCase(Locale.ROOT);
             AppDescriptor app = new AppDescriptor(appId, name, AppDescriptor.Kind.EXTERNAL, AppDescriptor.Presentation.WINE_WINDOW,
                     0, executable, meta.arguments, basename(executable), null, file.getAbsolutePath());
+            app.internal = isInternalWineApp(name, executable, meta.arguments);
             if (meta.iconLocation != null && !meta.iconLocation.isEmpty()) {
                 app.iconPath = meta.iconLocation;
                 app.iconIndex = meta.iconIndex;
@@ -329,7 +350,13 @@ public class AppDirectory {
 
     public ArrayList<AppDescriptor> getExternalApps() {
         ArrayList<AppDescriptor> result = new ArrayList<>();
-        for (AppDescriptor app : apps) if (!app.isSystem()) result.add(app);
+        for (AppDescriptor app : apps) if (!app.isSystem() && !app.isInternal()) result.add(app);
+        return result;
+    }
+
+    public ArrayList<AppDescriptor> getInternalApps() {
+        ArrayList<AppDescriptor> result = new ArrayList<>();
+        for (AppDescriptor app : apps) if (app.isInternal()) result.add(app);
         return result;
     }
 

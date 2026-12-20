@@ -196,6 +196,7 @@ public class MobileLauncherView extends LinearLayout {
             case ALL:
             default:
                 addSection(entries, R.string.tab_system, filter(directory.getSystemApps()));
+                addSection(entries, R.string.builtin_apps, filter(directory.getInternalApps()));
                 addSection(entries, R.string.tab_external, filter(directory.getExternalApps()));
                 break;
         }
@@ -224,7 +225,7 @@ public class MobileLauncherView extends LinearLayout {
 
     private int categoryLabelRes(AppDescriptor app) {
         if (app.isSystem()) return R.string.tab_system;
-        if (app.isBuiltin()) return R.string.builtin_apps;
+        if (app.isInternal() || app.isBuiltin()) return R.string.builtin_apps;
         return R.string.tab_external;
     }
 

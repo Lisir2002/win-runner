@@ -1,10 +1,14 @@
 package com.winlator.display;
 
 import android.annotation.SuppressLint;
+import android.content.Context;
 import android.content.res.AssetManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
@@ -13,6 +17,7 @@ import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
@@ -26,6 +31,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.winlator.R;
+import com.winlator.xserver.Pointer;
 
 import java.io.InputStream;
 import com.winlator.core.UnitUtils;
@@ -55,6 +61,9 @@ public class DesktopShellView extends FrameLayout {
     private final LinearLayout startMenuList;
     private final EditText searchInput;
     private final View scrim;
+    private final CursorView cursorView;
+    private Bitmap sourceWallpaper;
+    private Pointer.OnPointerMotionListener pointerListener;
 
     private String selectedAppId = null;
     private String lastTapAppId = null;
@@ -83,9 +92,15 @@ public class DesktopShellView extends FrameLayout {
                 0xFF172B45, 0xFF102236, 0xFF0B141F
         });
         wallpaperView.setBackground(wallpaper);
-        wallpaperView.setBackgroundColor(0xFF0B1118);
+        wallpaperView.setOnTouchListener((v, event) -> {
+            controller.forwardTouchEvent(event);
+            return false;
+        });
         addView(wallpaperView, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        loadWallpaper();
+        setOnTouchListener((v, event) -> {
+            controller.forwardTouchEvent(event);
+            return false;
+        });
 
         iconGrid = new GridLayout(controller.getActivity());
         iconGrid.setColumnCount(4);
@@ -97,6 +112,10 @@ public class DesktopShellView extends FrameLayout {
         gridParams.topMargin = gridMargin;
         gridParams.bottomMargin = (int)UnitUtils.dpToPx(TASKBAR_HEIGHT_DP + 12);
         addView(iconGrid, gridParams);
+        iconGrid.setOnTouchListener((v, event) -> {
+            controller.forwardTouchEvent(event);
+            return false;
+        });
 
         taskbar = new LinearLayout(controller.getActivity());
         taskbar.setOrientation(LinearLayout.HORIZONTAL);
@@ -202,6 +221,19 @@ public class DesktopShellView extends FrameLayout {
         menuParams.leftMargin = (int)UnitUtils.dpToPx(8);
         menuParams.bottomMargin = (int)UnitUtils.dpToPx(TASKBAR_HEIGHT_DP + 8);
         addView(startMenu, menuParams);
+
+        cursorView = new CursorView(controller.getActivity());
+        cursorView.setClickable(false);
+        cursorView.setFocusable(false);
+        addView(cursorView, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        pointerListener = new Pointer.OnPointerMotionListener() {
+            @Override
+            public void onPointerMove(short x, short y) {
+                handler.post(cursorView::invalidate);
+            }
+        };
+        controller.getXServer().pointer.addOnPointerMotionListener(pointerListener);
     }
 
     private TextView createBarButton(String text, int widthDp, int color) {
@@ -251,13 +283,20 @@ public class DesktopShellView extends FrameLayout {
     }
 
     public void setDesktopActive(boolean active) {
-        wallpaperView.setAlpha(active ? 0.18f : 1f);
+        wallpaperView.setAlpha(1f);
+        wallpaperView.setVisibility(VISIBLE);
     }
 
     private void loadWallpaper() {
+        if (getWidth() <= 0 || getHeight() <= 0) return;
         new Thread(() -> {
-            Bitmap bitmap = decodeWallpaper();
-            if (bitmap != null) handler.post(() -> wallpaperView.setImageBitmap(bitmap));
+            Bitmap source = sourceWallpaper;
+            if (source == null) {
+                source = decodeWallpaper();
+                sourceWallpaper = source;
+            }
+            final Bitmap croppedSource = source;
+            handler.post(() -> applyWallpaperCrop(croppedSource));
         }).start();
     }
 
@@ -272,8 +311,8 @@ public class DesktopShellView extends FrameLayout {
             BitmapFactory.decodeStream(boundsStream, null, bounds);
 
             int sampleSize = 1;
-            int targetPx = 960;
-            while (bounds.outWidth / sampleSize >= targetPx || bounds.outHeight / sampleSize >= targetPx) {
+            int targetShortSide = Math.max(1, Math.min(getWidth(), getHeight()) * 2);
+            while (Math.min(bounds.outWidth, bounds.outHeight) / sampleSize > targetShortSide) {
                 sampleSize *= 2;
             }
             imageStream = assets.open("wallpapers/w11_dark.jpg");
@@ -290,6 +329,30 @@ public class DesktopShellView extends FrameLayout {
         }
     }
 
+    private void applyWallpaperCrop(Bitmap source) {
+        if (source == null || getWidth() <= 0 || getHeight() <= 0) return;
+        int targetWidth = getWidth();
+        int targetHeight = getHeight();
+        float targetAspect = (float)targetWidth / targetHeight;
+        int sourceWidth = source.getWidth();
+        int sourceHeight = source.getHeight();
+        float sourceAspect = (float)sourceWidth / sourceHeight;
+        int cropWidth = sourceWidth;
+        int cropHeight = sourceHeight;
+        if (sourceAspect > targetAspect) {
+            cropWidth = Math.round(sourceHeight * targetAspect);
+        }
+        else {
+            cropHeight = Math.round(sourceWidth / targetAspect);
+        }
+        cropWidth = Math.min(cropWidth, sourceWidth);
+        cropHeight = Math.min(cropHeight, sourceHeight);
+        int cropX = (sourceWidth - cropWidth) / 2;
+        int cropY = (sourceHeight - cropHeight) / 2;
+        Bitmap cropped = Bitmap.createBitmap(source, cropX, cropY, cropWidth, cropHeight);
+        wallpaperView.setImageBitmap(cropped);
+    }
+
     private static void closeStream(InputStream stream) {
         if (stream != null) {
             try {
@@ -304,7 +367,9 @@ public class DesktopShellView extends FrameLayout {
         LinkedHashSet<AppDescriptor> ordered = new LinkedHashSet<>();
         AppDirectory directory = controller.getDirectory();
         ordered.addAll(directory.getFavoriteApps());
-        ordered.addAll(directory.getRecentApps());
+        for (AppDescriptor app : directory.getRecentApps()) {
+            if (!app.isInternal()) ordered.add(app);
+        }
         ordered.addAll(directory.getExternalApps());
         if (ordered.isEmpty()) ordered.addAll(directory.getSystemApps());
 
@@ -389,17 +454,22 @@ public class DesktopShellView extends FrameLayout {
         startMenuList.removeAllViews();
         AppDirectory directory = controller.getDirectory();
         List<AppDescriptor> systemApps = filter(directory.getSystemApps());
+        List<AppDescriptor> internalApps = filter(directory.getInternalApps());
         List<AppDescriptor> externalApps = filter(directory.getExternalApps());
 
         if (!systemApps.isEmpty()) {
             startMenuList.addView(createSectionHeader(R.string.tab_system));
             for (AppDescriptor app : systemApps) startMenuList.addView(createStartMenuAppRow(app));
         }
+        if (!internalApps.isEmpty()) {
+            startMenuList.addView(createSectionHeader(R.string.builtin_apps));
+            for (AppDescriptor app : internalApps) startMenuList.addView(createStartMenuAppRow(app));
+        }
         if (!externalApps.isEmpty()) {
             startMenuList.addView(createSectionHeader(R.string.tab_external));
             for (AppDescriptor app : externalApps) startMenuList.addView(createStartMenuAppRow(app));
         }
-        if (systemApps.isEmpty() && externalApps.isEmpty()) {
+        if (systemApps.isEmpty() && internalApps.isEmpty() && externalApps.isEmpty()) {
             TextView empty = new TextView(controller.getActivity());
             empty.setText(R.string.no_apps_found);
             empty.setTextColor(0xFF9E9E9E);
@@ -567,15 +637,56 @@ public class DesktopShellView extends FrameLayout {
     }
 
     @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        loadWallpaper();
+    }
+
+    @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         handler.removeCallbacks(clockUpdater);
         handler.post(clockUpdater);
+        loadWallpaper();
+        cursorView.invalidate();
     }
 
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         handler.removeCallbacks(clockUpdater);
+        if (pointerListener != null) controller.getXServer().pointer.removeOnPointerMotionListener(pointerListener);
+    }
+
+    private class CursorView extends View {
+        private final Paint outlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path arrowPath = new Path();
+
+        CursorView(Context context) {
+            super(context);
+            outlinePaint.setColor(0xFF000000);
+            outlinePaint.setStyle(Paint.Style.STROKE);
+            outlinePaint.setStrokeWidth(UnitUtils.dpToPx(1.5f));
+            fillPaint.setColor(Color.WHITE);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float[] point = controller.getPointerScreenPoint();
+            float x = point[0];
+            float y = point[1];
+            float scale = UnitUtils.dpToPx(1);
+            arrowPath.reset();
+            arrowPath.moveTo(x, y);
+            arrowPath.lineTo(x - 2.5f * scale, y + 18f * scale);
+            arrowPath.lineTo(x + 5f * scale, y + 13f * scale);
+            arrowPath.lineTo(x + 8f * scale, y + 19f * scale);
+            arrowPath.lineTo(x + 13f * scale, y + 16f * scale);
+            arrowPath.lineTo(x + 8f * scale, y + 10f * scale);
+            arrowPath.close();
+            canvas.drawPath(arrowPath, outlinePaint);
+            canvas.drawPath(arrowPath, fillPaint);
+        }
     }
 }
