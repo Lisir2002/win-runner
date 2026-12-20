@@ -33,6 +33,7 @@ import androidx.preference.PreferenceManager;
 import com.winlator.box64.Box64Preset;
 import com.winlator.box64.Box64PresetManager;
 import com.winlator.container.Container;
+import com.winlator.display.DisplayConfig;
 import com.winlator.container.ContainerManager;
 import com.winlator.container.Drive;
 import com.winlator.container.GraphicsDrivers;
@@ -370,7 +371,11 @@ public class ContainerDetailFragment extends Fragment {
             WineUtils.setSystemFont(registryEditor, sSystemFont.getSelectedItem().toString());
 
             SeekBar sbLogPixels = view.findViewById(R.id.SBLogPixels);
-            registryEditor.setDwordValue("Control Panel\\Desktop", "LogPixels", (int)sbLogPixels.getValue());
+            int dpi = (int)sbLogPixels.getValue();
+            registryEditor.setDwordValue("Control Panel\\Desktop", "LogPixels", dpi);
+            int derivedDpi = safeParseInt(container.getExtra("derivedDpi", ""), -1);
+            if (derivedDpi > 0 && dpi == derivedDpi) container.putExtra("logPixels", null);
+            else container.putExtra("logPixels", String.valueOf(dpi));
 
             Spinner sMouseWarpOverride = view.findViewById(R.id.SMouseWarpOverride);
 
@@ -430,29 +435,17 @@ public class ContainerDetailFragment extends Fragment {
             AppUtils.setSpinnerSelectionFromValue(sSystemFont, msLogFont.getFaceName());
 
             SeekBar sbLogPixels = view.findViewById(R.id.SBLogPixels);
-            sbLogPixels.setValue(registryEditor.getDwordValue("Control Panel\\Desktop", "LogPixels", 96));
+            int overrideDpi = safeParseInt(container.getExtra("logPixels", ""), -1);
+            int derivedDpi = safeParseInt(container.getExtra("derivedDpi", ""), -1);
+            if (overrideDpi > 0) sbLogPixels.setValue(overrideDpi);
+            else if (derivedDpi > 0) sbLogPixels.setValue(derivedDpi);
+            else sbLogPixels.setValue(registryEditor.getDwordValue("Control Panel\\Desktop", "LogPixels", 96));
 
             List<String> mouseWarpOverrideList = Arrays.asList(context.getString(R.string.disable), context.getString(R.string.enable), context.getString(R.string.force));
             Spinner sMouseWarpOverride = view.findViewById(R.id.SMouseWarpOverride);
             sMouseWarpOverride.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, mouseWarpOverrideList));
             AppUtils.setSpinnerSelectionFromValue(sMouseWarpOverride, registryEditor.getStringValue("Software\\Wine\\DirectInput", "MouseWarpOverride", "disable"));
         }
-    }
-
-    public static String getScreenSize(View view) {
-        Spinner sScreenSize = view.findViewById(R.id.SScreenSize);
-        String value = sScreenSize.getSelectedItem().toString();
-        if (sScreenSize.getSelectedItemPosition() == 0) {
-            value = Container.DEFAULT_SCREEN_SIZE;
-            String strWidth = ((EditText)view.findViewById(R.id.ETScreenWidth)).getText().toString().trim();
-            String strHeight = ((EditText)view.findViewById(R.id.ETScreenHeight)).getText().toString().trim();
-            if (strWidth.matches("[0-9]+") && strHeight.matches("[0-9]+")) {
-                int width = Integer.parseInt(strWidth);
-                int height = Integer.parseInt(strHeight);
-                if ((width % 2) == 0 && (height % 2) == 0) return width+"x"+height;
-            }
-        }
-        return StringUtils.parseIdentifier(value);
     }
 
     private String getDesktopTheme(View view) {
@@ -475,25 +468,32 @@ public class ContainerDetailFragment extends Fragment {
 
     public static void loadScreenSizeSpinner(View view, String selectedValue) {
         final Spinner sScreenSize = view.findViewById(R.id.SScreenSize);
-
         final LinearLayout llCustomScreenSize = view.findViewById(R.id.LLCustomScreenSize);
+        if (llCustomScreenSize != null) llCustomScreenSize.setVisibility(View.GONE);
         sScreenSize.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                llCustomScreenSize.setVisibility(sScreenSize.getSelectedItemPosition() == 0 ? View.VISIBLE : View.GONE);
             }
 
             @Override
             public void onNothingSelected(AdapterView<?> parent) {}
         });
+        sScreenSize.setSelection(DisplayConfig.indexOfTier(selectedValue));
+    }
 
-        boolean found = AppUtils.setSpinnerSelectionFromIdentifier(sScreenSize, selectedValue);
-        if (!found) {
-            sScreenSize.setSelection(0);
-            String[] screenSize = selectedValue.split("x");
-            ((EditText)view.findViewById(R.id.ETScreenWidth)).setText(screenSize[0]);
-            ((EditText)view.findViewById(R.id.ETScreenHeight)).setText(screenSize[1]);
+    private static int safeParseInt(String value, int fallback) {
+        if (value == null || !value.trim().matches("\\d+")) return fallback;
+        try {
+            return Integer.parseInt(value.trim());
         }
+        catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    public static String getScreenSize(View view) {
+        Spinner sScreenSize = view.findViewById(R.id.SScreenSize);
+        return DisplayConfig.tierAt(sScreenSize.getSelectedItemPosition());
     }
 
     public static String getWinComponents(View view) {

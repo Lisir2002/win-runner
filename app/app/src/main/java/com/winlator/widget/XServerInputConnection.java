@@ -1,14 +1,20 @@
 package com.winlator.widget;
 
+import android.graphics.RectF;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.CompletionInfo;
 import android.view.inputmethod.CorrectionInfo;
+import android.view.inputmethod.CursorAnchorInfo;
 import android.view.inputmethod.ExtractedText;
 import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputContentInfo;
+import android.view.inputmethod.InputMethodManager;
 
+import com.winlator.renderer.GLRenderer;
+import com.winlator.renderer.ViewTransformation;
+import com.winlator.xserver.Pointer;
 import com.winlator.xserver.XServer;
 import com.winlator.xserver.XServerTextInjector;
 
@@ -20,10 +26,19 @@ import com.winlator.xserver.XServerTextInjector;
 public class XServerInputConnection extends BaseInputConnection {
     private final XServer xServer;
     private final XServerTextInjector injector;
+    private final View targetView;
     private String composingText = "";
+    private boolean monitorCursorUpdates = false;
+    private final Pointer.OnPointerMotionListener cursorMotionListener = new Pointer.OnPointerMotionListener() {
+        @Override
+        public void onPointerMove(short x, short y) {
+            dispatchCursorAnchorInfo();
+        }
+    };
 
     public XServerInputConnection(View targetView, XServer xServer, XServerTextInjector injector) {
         super(targetView, true);
+        this.targetView = targetView;
         this.xServer = xServer;
         this.injector = injector;
     }
@@ -177,11 +192,45 @@ public class XServerInputConnection extends BaseInputConnection {
 
     @Override
     public boolean requestCursorUpdates(int cursorUpdateMode) {
-        return false;
+        boolean monitor = (cursorUpdateMode & 2) != 0;
+        if (monitor != monitorCursorUpdates) {
+            monitorCursorUpdates = monitor;
+            if (monitor) xServer.pointer.addOnPointerMotionListener(cursorMotionListener);
+            else xServer.pointer.removeOnPointerMotionListener(cursorMotionListener);
+        }
+        dispatchCursorAnchorInfo();
+        return true;
+    }
+
+    /** 通过 CursorAnchorInfo 上报光标位置，让输入法候选窗跟随 Wine 窗口内的输入位置。 */
+    private void dispatchCursorAnchorInfo() {
+        if (!monitorCursorUpdates || targetView == null) return;
+        GLRenderer renderer = xServer.getRenderer();
+        ViewTransformation transformation = renderer != null ? renderer.getViewTransformation() : null;
+        float viewX = xServer.pointer.getClampedX();
+        float viewY = xServer.pointer.getClampedY();
+        if (transformation != null) {
+            viewX = transformation.toViewX(viewX);
+            viewY = transformation.toViewY(viewY);
+        }
+        final float markerX = viewX;
+        final float markerY = viewY;
+        targetView.post(() -> {
+            if (!monitorCursorUpdates || targetView.getWindowToken() == null) return;
+            InputMethodManager imm = (InputMethodManager)targetView.getContext().getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+            if (imm == null) return;
+            CursorAnchorInfo info = new CursorAnchorInfo.Builder()
+                    .setInsertionMarkerLocation(markerX, markerY, markerY, markerY, CursorAnchorInfo.FLAG_HAS_VISIBLE_REGION)
+                    .setSelectionRange(0, 0)
+                    .build();
+            imm.updateCursorAnchorInfo(targetView, info);
+        });
     }
 
     @Override
     public void closeConnection() {
+        monitorCursorUpdates = false;
+        xServer.pointer.removeOnPointerMotionListener(cursorMotionListener);
     }
 
     private static int countCodePoints(String text) {

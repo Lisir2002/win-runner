@@ -31,6 +31,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.preference.PreferenceManager;
 
 import com.google.android.material.tabs.TabLayout;
@@ -82,38 +85,20 @@ public abstract class AppUtils {
         Runtime.getRuntime().exit(0);
     }
 
+    /** 仅用于非会话页面的简单场景；会话内键盘由 ImeController 统一管理。 */
     public static void showKeyboard(AppCompatActivity activity) {
         final InputMethodManager imm = (InputMethodManager)activity.getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (Build.VERSION.SDK_INT > Build.VERSION_CODES.Q) {
-            activity.getWindow().getDecorView().postDelayed(() -> imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0), 500L);
-        }
-        else imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
+        View focus = activity.getCurrentFocus();
+        if (imm != null && focus != null) imm.showSoftInput(focus, InputMethodManager.SHOW_IMPLICIT);
     }
 
     public static void hideSystemUI(final Activity activity) {
         Window window = activity.getWindow();
-        final View decorView = window.getDecorView();
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.setDecorFitsSystemWindows(false);
-            final WindowInsetsController insetsController = decorView.getWindowInsetsController();
-            if (insetsController != null) {
-                insetsController.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-                insetsController.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            }
-        }
-        else {
-            final int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
-
-            decorView.setSystemUiVisibility(flags);
-            decorView.setOnSystemUiVisibilityChangeListener((visibility) -> {
-                if ((visibility & View.SYSTEM_UI_FLAG_FULLSCREEN) == 0) decorView.setSystemUiVisibility(flags);
-            });
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+        if (controller != null) {
+            controller.hide(WindowInsetsCompat.Type.systemBars());
+            controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         }
     }
 
@@ -230,29 +215,6 @@ public abstract class AppUtils {
         catch (PackageManager.NameNotFoundException e) {
             return 0;
         }
-    }
-
-    public static void observeSoftKeyboardVisibility(View rootView, Callback<Boolean> callback) {
-        final boolean[] visible = {false};
-        rootView.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
-            Rect rect = new Rect();
-            rootView.getWindowVisibleDisplayFrame(rect);
-            int screenHeight = rootView.getRootView().getHeight();
-            int keypadHeight = screenHeight - rect.bottom;
-
-            if (keypadHeight > screenHeight * 0.15f) {
-                if (!visible[0]) {
-                    visible[0] = true;
-                    callback.call(true);
-                }
-            }
-            else {
-                if (visible[0]) {
-                    visible[0] = false;
-                    callback.call(false);
-                }
-            }
-        });
     }
 
     public static boolean setSpinnerSelectionFromValue(Spinner spinner, String value) {

@@ -157,7 +157,6 @@ public class ContainerManager {
         dstContainer.setBox64Preset(srcContainer.getBox64Preset());
         dstContainer.setDesktopTheme(srcContainer.getDesktopTheme());
         BuiltinAppManager.copyContainerExtras(srcContainer, dstContainer);
-        dstContainer.setDisplayMode(srcContainer.getDisplayMode());
         for (String key : new String[]{"recentApps", "favoriteApps"}) {
             String value = srcContainer.getExtra(key, "");
             if (!value.isEmpty()) dstContainer.putExtra(key, value);

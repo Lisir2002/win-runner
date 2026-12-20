@@ -1,21 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string-array name="screen_size_entries">
-        <item>@string/custom</item>
-        <item>@string/native_resolution</item>
-        <item>640x360 (16:9)</item>
-        <item>640x480 (4:3)</item>
-        <item>800x600 (4:3)</item>
-        <item>854x480 (16:9)</item>
-        <item>960x544 (16:9)</item>
-        <item>1024x768 (4:3)</item>
-        <item>1280x720 (16:9)</item>
-        <item>1280x800 (16:10)</item>
-        <item>1280x1024 (5:4)</item>
-        <item>1366x768 (16:9)</item>
-        <item>1440x900 (16:10)</item>
-        <item>1600x900 (16:9)</item>
-        <item>1920x1080 (16:9)</item>
+        <item>@string/screen_tier_power_saver</item>
+        <item>@string/screen_tier_balanced</item>
+        <item>@string/screen_tier_high</item>
+        <item>@string/screen_tier_native</item>
     </string-array>
     <string-array name="audio_driver_entries">
         <item>ALSA</item>

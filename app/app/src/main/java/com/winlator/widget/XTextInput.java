@@ -28,6 +28,7 @@ public final class XTextInput {
         return new XServerInputConnection(view, xServer, xServer.getTextInjector());
     }
 
+    /** 仅用于需要在已有输入连接视图上立即显示软键盘的简单场景；会话内统一走 ImeController。 */
     public static boolean showSoftKeyboard(View view) {
         if (view == null) return false;
         Context context = view.getContext();
@@ -39,17 +40,6 @@ public final class XTextInput {
         if (!view.requestFocus()) return false;
         InputMethodManager imm = (InputMethodManager)context.getSystemService(Context.INPUT_METHOD_SERVICE);
         if (imm == null) return false;
-        imm.restartInput(view);
-        boolean shown = imm.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT);
-        if (!shown) {
-            view.postDelayed(() -> {
-                if (view.isFocused()) imm.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT);
-            }, 100);
-        }
-        view.postDelayed(() -> {
-            if (!view.isFocused() || view.getWindowToken() == null) return;
-            if (!imm.isActive(view)) imm.showSoftInput(view, InputMethodManager.SHOW_FORCED);
-        }, 360);
-        return true;
+        return imm.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT);
     }
 }

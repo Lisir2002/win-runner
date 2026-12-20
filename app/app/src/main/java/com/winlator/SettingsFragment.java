@@ -138,6 +138,11 @@ public class SettingsFragment extends Fragment {
 
         final CheckBox cbCapturePointerOnExternalMouse = view.findViewById(R.id.CBCapturePointerOnExternalMouse);
         cbCapturePointerOnExternalMouse.setChecked(preferences.getBoolean("capture_pointer_on_external_mouse", true));
+        final CheckBox cbShowImeOnWindowTap = view.findViewById(R.id.CBShowImeOnWindowTap);
+        cbShowImeOnWindowTap.setChecked(preferences.getBoolean("show_ime_on_window_tap", false));
+
+        final CheckBox cbHideImeOnOutsideTap = view.findViewById(R.id.CBHideImeOnOutsideTap);
+        cbHideImeOnOutsideTap.setChecked(preferences.getBoolean("hide_ime_on_outside_tap", true));
 
         final CheckBox cbOpenAndroidBrowserFromWine = view.findViewById(R.id.CBOpenAndroidBrowserFromWine);
         cbOpenAndroidBrowserFromWine.setChecked(preferences.getBoolean("open_android_browser_from_wine", true));
@@ -229,6 +234,8 @@ public class SettingsFragment extends Fragment {
             editor.putString("box64_preset", Box64PresetManager.getSpinnerSelectedId(sBox64Preset));
             editor.putBoolean("move_cursor_to_touchpoint", cbMoveCursorToTouchpoint.isChecked());
             editor.putBoolean("capture_pointer_on_external_mouse", cbCapturePointerOnExternalMouse.isChecked());
+            editor.putBoolean("show_ime_on_window_tap", cbShowImeOnWindowTap.isChecked());
+            editor.putBoolean("hide_ime_on_outside_tap", cbHideImeOnOutsideTap.isChecked());
             editor.putFloat("cursor_speed", sbCursorSpeed.getValue() / 100.0f);
             editor.putFloat("cursor_scale", sbCursorSize.getValue() / 100.0f);
             editor.putInt("cursor_color", cpvCursorColor.getColor());

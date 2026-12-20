@@ -8,6 +8,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.content.res.Resources;
+import android.graphics.Rect;
+import android.os.Build;
+import android.view.WindowInsets;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.Menu;
@@ -21,7 +25,11 @@ import android.widget.Spinner;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsAnimationCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.GravityCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.preference.PreferenceManager;
@@ -64,8 +72,9 @@ import com.winlator.core.WineRegistryEditor;
 import com.winlator.core.WineStartMenuCreator;
 import com.winlator.core.WineThemeManager;
 import com.winlator.core.WineUtils;
-import com.winlator.display.DisplayController;
-import com.winlator.display.DisplayMode;
+import com.winlator.display.DisplayConfig;
+import com.winlator.display.EdgeControlBar;
+import com.winlator.display.ImeController;
 import com.winlator.inputcontrols.ControlsProfile;
 import com.winlator.inputcontrols.ExternalController;
 import com.winlator.inputcontrols.InputControlsManager;
@@ -103,7 +112,9 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.concurrent.Executors;
 
 public class XServerDisplayActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
@@ -122,7 +133,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private String[] graphicsDriver = {GraphicsDrivers.DEFAULT_VULKAN_DRIVER, GraphicsDrivers.DEFAULT_OPENGL_DRIVER};
     private String audioDriver = Container.DEFAULT_AUDIO_DRIVER;
     private String dxwrapper = Container.DEFAULT_DXWRAPPER;
-    private ScreenInfo screenInfo = new ScreenInfo(Container.DEFAULT_SCREEN_SIZE);
+    private ScreenInfo screenInfo = new ScreenInfo("1920x1080");
+    private final Rect workArea = new Rect();
+    private int safeBottomInset = 0;
+    private int derivedDpi = 96;
+    private String screenTier = DisplayConfig.DEFAULT_TIER;
+    private int imeInsetBottom = 0;
+    private final HashSet<Integer> appWindowIds = new HashSet<>();
+    private boolean sessionRebuildPending = false;
     private KeyValueSet[] dxwrapperConfig;
     private KeyValueSet[] graphicsDriverConfig = {new KeyValueSet(), new KeyValueSet()};
     private KeyValueSet audioDriverConfig;
@@ -140,7 +158,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     public int frameRatingWindowId = -1;
     private Win32AppWorkarounds win32AppWorkarounds;
     private String screenEffectProfile;
-    private DisplayController displayController;
+    private EdgeControlBar edgeControlBar;
+    private ImeController imeController;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -149,6 +168,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         AppUtils.hideSystemUI(this);
         AppUtils.keepScreenOn(this);
         setContentView(R.layout.xserver_display_activity);
+        computeWorkArea(workArea);
         ForegroundService.startSession(this);
 
         final PreloaderDialog preloaderDialog = new PreloaderDialog(this);
@@ -157,8 +177,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         clipboardManager = useAndroidClipboardOnWine ? (ClipboardManager)getSystemService(CLIPBOARD_SERVICE) : null;
 
         drawerLayout = findViewById(R.id.DrawerLayout);
-        drawerLayout.setOnApplyWindowInsetsListener((view, windowInsets) -> windowInsets.replaceSystemWindowInsets(0, 0, 0, 0));
-        drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
+        drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
 
         NavigationView navigationView = findViewById(R.id.NavigationView);
         ProcessHelper.removeAllDebugCallbacks();
@@ -207,7 +226,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             String dxwrapperConfig = container.getDXWrapperConfig();
             String graphicsDriverConfig = container.getGraphicsDriverConfig();
             audioDriverConfig = new KeyValueSet(container.getAudioDriverConfig());
-            screenInfo = resolveScreenInfo(container.getScreenSize());
+            screenTier = DisplayConfig.normalizeTier(container.getScreenSize());
+            screenInfo = DisplayConfig.deriveScreenInfo(workArea.width(), workArea.height(), screenTier);
 
             if (shortcut != null) {
                 graphicsDriver = shortcut.getExtra("graphicsDriver", container.getGraphicsDriver());
@@ -217,7 +237,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 dxwrapperConfig = shortcut.getExtra("dxwrapperConfig", container.getDXWrapperConfig());
                 graphicsDriverConfig = shortcut.getExtra("graphicsDriverConfig", container.getGraphicsDriverConfig());
                 audioDriverConfig = new KeyValueSet(shortcut.getExtra("audioDriverConfig", container.getAudioDriverConfig()));
-                screenInfo = resolveScreenInfo(shortcut.getExtra("screenSize", container.getScreenSize()));
+                screenTier = DisplayConfig.normalizeTier(shortcut.getExtra("screenSize", container.getScreenSize()));
+                screenInfo = DisplayConfig.deriveScreenInfo(workArea.width(), workArea.height(), screenTier);
 
                 String dinputMapperType = shortcut.getExtra("dinputMapperType");
                 if (!dinputMapperType.isEmpty()) winHandler.gamepadHandler.setDInputMapperType(Byte.parseByte(dinputMapperType));
@@ -255,15 +276,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     flags[0] = true;
                 }
 
-                if (window.attributes.isViewable() && window.isWineShellWindow()) {
-                    if (flags[1] && window.isDesktopWindow()) {
-                        window.attributes.setViewable(false);
-                        if (window.attributes.isEnabled()) window.disableAllDescendants();
-                    }
-                    else if (container != null) {
-                        window.attributes.setViewable(false);
-                        window.attributes.setEnabled(false);
-                    }
+                // Wine 原生桌面与任务栏直接作为画布呈现，不再隐藏壳窗口。
+                if (window.attributes.isViewable() && window.isRenderable() && !window.isWineShellWindow()) {
+                    appWindowIds.add(window.id);
                 }
 
                 if (win32AppWorkarounds != null) win32AppWorkarounds.applyWindowWorkarounds(window);
@@ -272,6 +287,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             @Override
             public void onUnmapWindow(Window window) {
+                appWindowIds.remove(window.id);
                 changeFrameRatingVisibility(window, false);
             }
         });
@@ -309,14 +325,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         super.onWindowFocusChanged(hasFocus);
 
         if (hasFocus) {
-            if (capturePointerOnExternalMouse) {
-                boolean taskOverlayActive = displayController != null && displayController.getOpenTaskId() != null;
-                boolean mobileLauncherActive = displayController != null && displayController.getMode() == DisplayMode.MOBILE;
-                if (!taskOverlayActive && !mobileLauncherActive) {
-                    // Captured events are delivered to the focused view.
-                    View captureView = inputControlsView.getVisibility() == View.VISIBLE ? inputControlsView : touchpadView;
-                    if (captureView.requestFocus()) captureView.requestPointerCapture();
-                }
+            if (capturePointerOnExternalMouse && !isGenerateWineprefix()) {
+                // Captured events are delivered to the focused view.
+                View captureView = inputControlsView.getVisibility() == View.VISIBLE ? inputControlsView : touchpadView;
+                if (captureView.requestFocus()) captureView.requestPointerCapture();
             }
 
             if (winHandler != null && clipboardManager != null && clipboardManager.hasPrimaryClip()) {
@@ -325,6 +337,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     winHandler.setClipboardData(primaryClip.getItemAt(0).getText().toString());
                 }
             }
+        }
+        else if (imeController != null) {
+            imeController.handlePauseOrFocusLost();
         }
     }
 
@@ -340,6 +355,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     public void onPause() {
+        if (imeController != null) imeController.handlePauseOrFocusLost();
         ForegroundService.onPauseSession(this);
         super.onPause();
         if (environment != null && !isInPictureInPictureMode()) {
@@ -356,7 +372,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     protected void onDestroy() {
-        if (displayController != null) displayController.release();
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
         ForegroundService.stopSession(this);
@@ -365,13 +380,105 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     public void onBackPressed() {
-        if (displayController != null && displayController.handleBackPressed()) return;
-        if (environment != null) {
-            if (!drawerLayout.isDrawerOpen(GravityCompat.START)) {
-                drawerLayout.openDrawer(GravityCompat.START);
-            }
-            else drawerLayout.closeDrawers();
+        // 返回语义链：收键盘 → 收功能条 → 关抽屉 → 退出确认。
+        if (imeController != null && imeController.isActive()) {
+            imeController.hide();
+            return;
         }
+        if (edgeControlBar != null && edgeControlBar.isExpanded()) {
+            edgeControlBar.collapse();
+            return;
+        }
+        if (drawerLayout.isDrawerOpen(GravityCompat.START)) {
+            drawerLayout.closeDrawers();
+            return;
+        }
+        showExitConfirmDialog();
+    }
+
+    private void showExitConfirmDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.exit_container_confirm_title)
+                .setMessage(R.string.exit_container_confirm_message)
+                .setPositiveButton(R.string.exit, (dialog, which) -> exit())
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (imeController != null && imeController.hasPhysicalKeyboard()) imeController.handlePauseOrFocusLost();
+        if (container == null || isGenerateWineprefix()) return;
+        getWindow().getDecorView().post(this::handleGeometryChange);
+    }
+
+    /** 屏幕旋转、分屏或折叠屏变化后的工作区重算与会话重建决策。 */
+    private void handleGeometryChange() {
+        Rect newArea = new Rect();
+        computeWorkArea(newArea);
+        if (newArea.equals(workArea)) return;
+        String newScreen = DisplayConfig.deriveScreenInfo(newArea.width(), newArea.height(), screenTier).toString();
+        int newDerived = DisplayConfig.deriveDpi(newArea.width(), newArea.height(), getResources().getDisplayMetrics().density);
+        String override = container.getExtra("logPixels", "");
+        int currentDpi = DisplayConfig.resolveDpi(derivedDpi, override);
+        int nextDpi = DisplayConfig.resolveDpi(newDerived, override);
+        boolean needRebuild = !newScreen.equals(screenInfo.toString()) || nextDpi != currentDpi;
+        if (!needRebuild) {
+            workArea.set(newArea);
+            applyWorkArea();
+            return;
+        }
+        if (appWindowIds.isEmpty()) {
+            rebuildSession();
+            return;
+        }
+        if (sessionRebuildPending) return;
+        sessionRebuildPending = true;
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.session_rebuild_title)
+                .setMessage(R.string.session_rebuild_message)
+                .setPositiveButton(R.string.session_rebuild_now, (dialog, which) -> rebuildSession())
+                .setNegativeButton(R.string.session_rebuild_later, (dialog, which) -> {
+                    sessionRebuildPending = false;
+                    // 用户暂不重启时按新工作区做等比过渡映射，虚拟分辨率保持不变。
+                    workArea.set(newArea);
+                    applyWorkArea();
+                })
+                .setOnCancelListener(dialog -> sessionRebuildPending = false)
+                .show();
+    }
+
+    private void rebuildSession() {
+        if (isFinishing()) return;
+        winHandler.stop();
+        if (environment != null) environment.stopEnvironmentComponents();
+        AppUtils.restartActivity(this);
+    }
+
+    private void applyWorkArea() {
+        if (edgeControlBar != null) edgeControlBar.setWorkArea(workArea.left, workArea.top, workArea.width(), workArea.height());
+        if (xServerView != null && xServerView.getRenderer() != null) {
+            xServerView.getRenderer().setWorkArea(workArea.left, workArea.top, workArea.width(), workArea.height());
+        }
+    }
+
+    private void computeWorkArea(Rect out) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            android.view.WindowManager windowManager = getWindowManager();
+            android.view.WindowMetrics metrics = windowManager.getCurrentWindowMetrics();
+            Rect bounds = metrics.getBounds();
+            WindowInsets windowInsets = metrics.getWindowInsets();
+            android.graphics.Insets insets = windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            safeBottomInset = insets.bottom;
+            out.set(bounds.left + insets.left, bounds.top + insets.top, bounds.right - insets.right, bounds.bottom - insets.bottom);
+            if (out.width() < 2 || out.height() < 2) out.set(bounds);
+            return;
+        }
+        android.util.DisplayMetrics displayMetrics = new android.util.DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(displayMetrics);
+        safeBottomInset = 0;
+        out.set(0, 0, displayMetrics.widthPixels, displayMetrics.heightPixels);
     }
 
     @Override
@@ -379,7 +486,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         final GLRenderer renderer = xServerView.getRenderer();
         switch (item.getItemId()) {
             case R.id.menu_item_keyboard:
-                if (displayController == null || !displayController.showKeyboard()) AppUtils.showKeyboard(this);
+                imeController.toggle();
                 drawerLayout.closeDrawers();
                 break;
             case R.id.menu_item_input_controls:
@@ -396,10 +503,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 break;
             case R.id.menu_item_active_windows:
                 (new ActiveWindowsDialog(this)).show();
-                drawerLayout.closeDrawers();
-                break;
-            case R.id.menu_item_display_mode:
-                if (displayController != null) displayController.toggleMode();
                 drawerLayout.closeDrawers();
                 break;
             case R.id.menu_item_magnifier:
@@ -491,10 +594,17 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             containerDataChanged = true;
         }
 
+        derivedDpi = DisplayConfig.deriveDpi(workArea.width(), workArea.height(), getResources().getDisplayMetrics().density);
+        if (!String.valueOf(derivedDpi).equals(container.getExtra("derivedDpi"))) {
+            container.putExtra("derivedDpi", String.valueOf(derivedDpi));
+            containerDataChanged = true;
+        }
+        int effectiveDpi = DisplayConfig.resolveDpi(derivedDpi, container.getExtra("logPixels", ""));
         String desktopTheme = container.getDesktopTheme();
-        if (!(desktopTheme+","+xServer.screenInfo).equals(container.getExtra("desktopTheme"))) {
-            WineThemeManager.apply(this, new WineThemeManager.ThemeInfo(desktopTheme), xServer.screenInfo);
-            container.putExtra("desktopTheme", desktopTheme+","+xServer.screenInfo);
+        String themeKey = desktopTheme+","+xServer.screenInfo+","+effectiveDpi;
+        if (!themeKey.equals(container.getExtra("desktopTheme"))) {
+            WineThemeManager.apply(this, new WineThemeManager.ThemeInfo(desktopTheme), xServer.screenInfo, effectiveDpi);
+            container.putExtra("desktopTheme", themeKey);
             containerDataChanged = true;
         }
 
@@ -537,8 +647,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (container != null) {
             if (container.getHUDMode() == FrameRating.Mode.FULL.ordinal()) envVars.put("X11_WND_GPU_INFO", "1");
 
-            String desktopName = shortcut != null || getIntent().hasExtra("exec_path") ? "nogui" : "shell";
-            String guestExecutable = "wine explorer /desktop="+desktopName+","+xServer.screenInfo+" "+getWineStartCommand();
+            // 只保留 Wine 原生桌面一种形态：快捷方式也在带任务栏的虚拟桌面中启动。
+            String guestExecutable = "wine explorer /desktop=shell,"+xServer.screenInfo+" "+getWineStartCommand();
             guestProgramLauncherComponent.setGuestExecutable(guestExecutable);
 
             envVars.putAll(container.getEnvVars());
@@ -623,8 +733,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         touchpadView = new TouchpadView(this, xServer, capturePointerOnExternalMouse);
         touchpadView.setSensitivity(globalCursorSpeed);
         touchpadView.setMoveCursorToTouchpoint(preferences.getBoolean("move_cursor_to_touchpoint", false));
+        touchpadView.setLongPressRightClickEnabled(true);
         touchpadView.setFourFingersTapCallback(() -> {
-            if (!drawerLayout.isDrawerOpen(GravityCompat.START)) drawerLayout.openDrawer(GravityCompat.START);
+            if (edgeControlBar != null) edgeControlBar.toggleExpanded();
         });
         rootView.addView(touchpadView);
 
@@ -638,15 +749,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         inputControlsView.setXServer(xServer);
         inputControlsView.setVisibility(View.GONE);
         rootView.addView(inputControlsView);
-
-        if (container != null) {
-            displayController = new DisplayController(this, rootView, xServer, xServerView, renderer, touchpadView, inputControlsView, container, winHandler);
-            boolean directLaunch = shortcut != null || getIntent().hasExtra("exec_path");
-            if (directLaunch) {
-                displayController.setInitialShellSuppressed(true);
-                if (container.getDisplayMode() == DisplayMode.MOBILE) displayController.setAutoOpenNextTask(true);
-            }
-        }
 
         if (container != null && container.getHUDMode() != FrameRating.Mode.DISABLED.ordinal()) {
             frameRating = new FrameRating(this);
@@ -664,7 +766,143 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
 
         if (MainActivity.DEBUG_MODE) rootView.addView(AppUtils.createDebugMsgTextView(this));
-        AppUtils.observeSoftKeyboardVisibility(drawerLayout, renderer::setScreenOffsetYRelativeToCursor);
+
+        renderer.setWorkArea(workArea.left, workArea.top, workArea.width(), workArea.height());
+        edgeControlBar = new EdgeControlBar(this, createEdgeBarListener());
+        edgeControlBar.setWorkArea(workArea.left, workArea.top, workArea.width(), workArea.height());
+        edgeControlBar.setLocked(preferences.getBoolean("edge_bar_locked", false));
+        edgeControlBar.setTouchpadDirectMode(touchpadView.isMoveCursorToTouchpoint());
+        rootView.addView(edgeControlBar);
+
+        imeController = new ImeController(this, () -> inputControlsView.getVisibility() == View.VISIBLE ? inputControlsView : touchpadView);
+        imeController.addListener(state -> {
+            boolean active = state == ImeController.State.SHOWN || state == ImeController.State.REQUESTED;
+            if (edgeControlBar != null) edgeControlBar.setKeyboardActive(active);
+        });
+        touchpadView.setTapListener(new TouchpadView.TapListener() {
+            @Override
+            public void onSingleTap(int virtualX, int virtualY) {
+                if (imeController.isActive()) {
+                    if (preferences.getBoolean("hide_ime_on_outside_tap", true)) imeController.hide();
+                }
+                else if (edgeControlBar != null && !edgeControlBar.isExpanded() && preferences.getBoolean("show_ime_on_window_tap", false)) {
+                    imeController.show();
+                }
+            }
+
+            @Override
+            public void onDoubleTap(int virtualX, int virtualY) {
+                if (edgeControlBar != null) edgeControlBar.collapse();
+                imeController.show();
+            }
+        });
+        setupImeInsets(rootView);
+    }
+
+    private EdgeControlBar.Listener createEdgeBarListener() {
+        return new EdgeControlBar.Listener() {
+            @Override
+            public void onKeyboardClicked() {
+                edgeControlBar.collapse();
+                imeController.toggle();
+            }
+
+            @Override
+            public void onTouchpadClicked() {
+                boolean direct = !touchpadView.isMoveCursorToTouchpoint();
+                touchpadView.setMoveCursorToTouchpoint(direct);
+                edgeControlBar.setTouchpadDirectMode(direct);
+                edgeControlBar.collapse();
+                AppUtils.showToast(XServerDisplayActivity.this, getString(direct ? R.string.touchpad_mode_direct : R.string.touchpad_mode_relative));
+            }
+
+            @Override
+            public void onDisplayClicked() {
+                edgeControlBar.collapse();
+                showDisplayConfigDialog();
+            }
+
+            @Override
+            public void onMoreClicked() {
+                edgeControlBar.collapse();
+                drawerLayout.openDrawer(GravityCompat.START);
+            }
+
+            @Override
+            public void onExitClicked() {
+                edgeControlBar.collapse();
+                showExitConfirmDialog();
+            }
+
+            @Override
+            public void onExpandedChanged(boolean expanded) {
+                if (expanded && imeController != null) imeController.hide();
+            }
+
+            @Override
+            public void onLockChanged(boolean locked) {
+                preferences.edit().putBoolean("edge_bar_locked", locked).apply();
+            }
+        };
+    }
+
+    private void setupImeInsets(View rootView) {
+        ViewCompat.setOnApplyWindowInsetsListener(rootView, (view, insets) -> {
+            int bottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+            imeInsetBottom = bottom;
+            applyImeInset(bottom);
+            if (imeController != null) imeController.onImeVisibilityChanged(insets.isVisible(WindowInsetsCompat.Type.ime()));
+            return insets;
+        });
+        ViewCompat.setWindowInsetsAnimationCallback(rootView, new WindowInsetsAnimationCompat.Callback(WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            @Override
+            public WindowInsetsCompat onProgress(@NonNull WindowInsetsCompat insets, @NonNull List<WindowInsetsAnimationCompat> runningAnimations) {
+                applyImeInset(insets.getInsets(WindowInsetsCompat.Type.ime()).bottom);
+                return insets;
+            }
+
+            @Override
+            public void onEnd(@NonNull WindowInsetsAnimationCompat animation) {
+                applyImeInset(imeInsetBottom);
+            }
+        });
+    }
+
+    private void applyImeInset(int imeBottom) {
+        if (xServerView == null || xServerView.getRenderer() == null) return;
+        int overlap = Math.max(0, imeBottom - safeBottomInset);
+        xServerView.getRenderer().setImeInset(overlap);
+    }
+
+    private void showDisplayConfigDialog() {
+        if (container == null) return;
+        final String[] tiers = new String[DisplayConfig.TIERS.length];
+        int[] labels = {R.string.screen_tier_power_saver, R.string.screen_tier_balanced, R.string.screen_tier_high, R.string.screen_tier_native};
+        for (int i = 0; i < tiers.length; i++) tiers[i] = getString(labels[i]);
+        int checked = DisplayConfig.indexOfTier(screenTier);
+        int derived = DisplayConfig.deriveDpi(workArea.width(), workArea.height(), getResources().getDisplayMetrics().density);
+        int effective = DisplayConfig.resolveDpi(derived, container.getExtra("logPixels", ""));
+        String summary = getString(R.string.display_config_summary, workArea.width(), workArea.height(),
+                screenInfo.toString(), effective, DisplayConfig.scalePercent(effective));
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.display_config_title)
+                .setMessage(summary)
+                .setSingleChoiceItems(tiers, checked, (dialog, which) -> {
+                    dialog.dismiss();
+                    final String newTier = DisplayConfig.tierAt(which);
+                    if (newTier.equals(screenTier)) return;
+                    new AlertDialog.Builder(this)
+                            .setMessage(R.string.display_tier_switch_confirm)
+                            .setPositiveButton(android.R.string.ok, (d, w) -> {
+                                container.setScreenSize(newTier);
+                                container.saveData();
+                                rebuildSession();
+                            })
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .show();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
     }
 
     private void showInputControlsDialog() {
@@ -827,12 +1065,27 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
 
     @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        // 展开中的功能条：点击其外部区域只收起功能条，不穿透到 Wine 桌面。
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN && edgeControlBar != null && edgeControlBar.isExpanded()
+                && !edgeControlBar.isInsideBar(event.getRawX(), event.getRawY())) {
+            edgeControlBar.collapse();
+            return true;
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
         return !winHandler.onGenericMotionEvent(event) && !touchpadView.onExternalMouseEvent(event) && super.dispatchGenericMotionEvent(event);
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        // 系统返回键与返回手势始终交给返回语义链处理。
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && !ExternalController.isGameController(event.getDevice())) {
+            return super.dispatchKeyEvent(event);
+        }
         return (!inputControlsView.onKeyEvent(event) && !winHandler.onKeyEvent(event) && xServer.keyboard.onKeyEvent(event)) ||
                (!ExternalController.isGameController(event.getDevice()) && super.dispatchKeyEvent(event));
     }
@@ -1076,14 +1329,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     public void setScreenInfo(ScreenInfo screenInfo) {
         this.screenInfo = screenInfo;
-    }
-
-    private ScreenInfo resolveScreenInfo(String value) {
-        if (!value.equals("native")) return new ScreenInfo(value);
-
-        int width = AppUtils.getScreenWidth();
-        int height = AppUtils.getScreenHeight();
-        return new ScreenInfo(width - (width % 2), height - (height % 2));
     }
 
     public String getWinComponents() {

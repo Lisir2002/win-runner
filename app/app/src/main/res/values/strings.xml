@@ -502,4 +502,25 @@
     <string name="mode_to_desktop">Desktop</string>
     <string name="mode_to_mobile">Mobile</string>
     <string name="native_page_unavailable">Native page is unavailable</string>
+    <string name="control_touchpad">Touchpad</string>
+    <string name="control_display">Display</string>
+    <string name="control_more">More</string>
+    <string name="control_bar_handle">Control bar handle</string>
+    <string name="touchpad_mode_relative">Touchpad mode (move pointer by sliding)</string>
+    <string name="touchpad_mode_direct">Direct touch mode (tap where you point)</string>
+    <string name="display_config_title">Display</string>
+    <string name="display_config_summary">Work area %1$d×%2$d · Virtual desktop %3$s · DPI %4$d (%5$d%%)</string>
+    <string name="screen_tier_power_saver">Power saver (long edge 1280)</string>
+    <string name="screen_tier_balanced">Balanced (long edge 1920)</string>
+    <string name="screen_tier_high">High definition (long edge 2560)</string>
+    <string name="screen_tier_native">Native (no cap)</string>
+    <string name="display_tier_switch_confirm">Switching the display tier restarts the Wine desktop. Continue?</string>
+    <string name="exit_container_confirm_title">Exit container</string>
+    <string name="exit_container_confirm_message">Exit the current container session?</string>
+    <string name="session_rebuild_title">Display geometry changed</string>
+    <string name="session_rebuild_message">The screen geometry changed. The Wine desktop needs to restart to fit the new work area and virtual resolution. Restart now?</string>
+    <string name="session_rebuild_later">Keep current</string>
+    <string name="session_rebuild_now">Restart session</string>
+    <string name="show_ime_on_window_tap">Show keyboard when tapping a window</string>
+    <string name="hide_ime_on_outside_tap">Hide keyboard when tapping outside</string>
 </resources>

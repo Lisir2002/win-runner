@@ -3,7 +3,6 @@ package com.winlator.renderer;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Rect;
 import android.opengl.EGL14;
 import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
@@ -17,7 +16,6 @@ import com.winlator.core.GPUHelper;
 import com.winlator.core.ImageUtils;
 import com.winlator.math.Mathf;
 import com.winlator.math.XForm;
-import com.winlator.renderer.material.BackgroundMaterial;
 import com.winlator.renderer.material.CursorMaterial;
 import com.winlator.renderer.material.ScreenMaterial;
 import com.winlator.renderer.material.WindowMaterial;
@@ -42,6 +40,10 @@ import java.util.ArrayList;
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
+/**
+ * 原生 Wine 画布渲染器：把 Wine 虚拟桌面的全部窗口（含 explorer 桌面、任务栏与装饰）
+ * 按工作区映射直接呈现在屏幕上，并叠加单一 GL 光标。
+ */
 public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindowModificationListener, Pointer.OnPointerMotionListener {
     public final XServerView xServerView;
     private final XServer xServer;
@@ -50,9 +52,6 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private final float[] tmpXForm2 = XForm.getInstance();
     private final CursorMaterial cursorMaterial = new CursorMaterial();
     private final WindowMaterial windowMaterial = new WindowMaterial();
-    private final BackgroundMaterial backgroundMaterial = new BackgroundMaterial();
-    private final ScreenMaterial wallpaperMaterial = new ScreenMaterial();
-    private Drawable wallpaperDrawable;
     public final ViewTransformation viewTransformation = new ViewTransformation();
     private final Drawable rootCursorDrawable;
     private int rootCursorHotspotX;
@@ -66,23 +65,12 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private float cursorScale = 1.0f;
     private int cursorBackColor = 0xffffff;
     private int cursorForeColor = 0x000000;
-    private boolean screenOffsetYRelativeToCursor = false;
     private float magnifierZoom = 1.0f;
-    private boolean desktopBackgroundEnabled = false;
-    private boolean transparentBackground = false;
-    private boolean hiddenWindowIdsEnabled = false;
-    private int[] hiddenWindowIds = new int[0];
-    private int contentBottomInset = 0;
-    private boolean taskFocusMode = false;
-    private int[] taskFocusWindowIds = new int[0];
-    private int focusVirtualX;
-    private int focusVirtualY;
-    private int focusVirtualW;
-    private int focusVirtualH;
-    private int focusScreenX;
-    private int focusScreenY;
-    private int focusScreenW;
-    private int focusScreenH;
+    private volatile int workAreaX = 0;
+    private volatile int workAreaY = 0;
+    private volatile int workAreaWidth = 0;
+    private volatile int workAreaHeight = 0;
+    private volatile int imeInsetBottom = 0;
     protected short surfaceWidth;
     protected short surfaceHeight;
     public final EffectComposer effectComposer = new EffectComposer(this);
@@ -91,6 +79,8 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         this.xServerView = xServerView;
         this.xServer = xServer;
         rootCursorDrawable = createRootCursorDrawable();
+        viewTransformation.update(Math.max(1, xServer.screenInfo.width), Math.max(1, xServer.screenInfo.height),
+                xServer.screenInfo.width, xServer.screenInfo.height);
 
         quadVertices.put(new float[]{
             0.0f, 0.0f,
@@ -128,28 +118,54 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         viewportNeedsUpdate = true;
     }
 
-    private void updateViewTransformation(int width, int height) {
+    /** 设置 Wine 桌面可用的工作区（视图坐标，左上角为原点）。 */
+    public void setWorkArea(int left, int top, int width, int height) {
         if (width <= 0 || height <= 0) return;
-        int availableHeight = Math.max(1, height - contentBottomInset);
-        viewTransformation.update(width, availableHeight, xServer.screenInfo.width, xServer.screenInfo.height);
-    }
-
-    /** 为底部任务栏预留工作区，渲染视口与触摸坐标使用相同高度。 */
-    public int getContentBottomInset() {
-        return contentBottomInset;
-    }
-
-    public void setContentBottomInset(int insetPx) {
-        int value = Math.max(0, insetPx);
-        if (contentBottomInset == value) return;
-        contentBottomInset = value;
+        workAreaX = left;
+        workAreaY = top;
+        workAreaWidth = width;
+        workAreaHeight = height;
         xServerView.queueEvent(() -> {
-            int width = surfaceWidth > 0 ? surfaceWidth : xServerView.getWidth();
-            int height = surfaceHeight > 0 ? surfaceHeight : xServerView.getHeight();
-            updateViewTransformation(width, height);
+            int w = surfaceWidth > 0 ? surfaceWidth : xServerView.getWidth();
+            int h = surfaceHeight > 0 ? surfaceHeight : xServerView.getHeight();
+            updateViewTransformation(w, h);
             viewportNeedsUpdate = true;
         });
         xServerView.requestRender();
+    }
+
+    /** 软键盘占用的底部高度：视口等比缩小到键盘上方，不改变虚拟分辨率。 */
+    public void setImeInset(int bottomPx) {
+        int value = Math.max(0, bottomPx);
+        if (imeInsetBottom == value) return;
+        imeInsetBottom = value;
+        xServerView.queueEvent(() -> {
+            int w = surfaceWidth > 0 ? surfaceWidth : xServerView.getWidth();
+            int h = surfaceHeight > 0 ? surfaceHeight : xServerView.getHeight();
+            updateViewTransformation(w, h);
+            viewportNeedsUpdate = true;
+        });
+        xServerView.requestRender();
+    }
+
+    private void updateViewTransformation(int width, int height) {
+        if (width <= 0 || height <= 0) return;
+        int usableLeft, usableTop, usableWidth, usableHeight;
+        if (fullscreen || workAreaWidth <= 0 || workAreaHeight <= 0) {
+            usableLeft = 0;
+            usableTop = 0;
+            usableWidth = width;
+            usableHeight = height;
+        }
+        else {
+            usableLeft = workAreaX;
+            usableTop = workAreaY;
+            usableWidth = workAreaWidth;
+            usableHeight = Math.max(1, workAreaHeight - imeInsetBottom);
+        }
+        viewTransformation.originX = usableLeft;
+        viewTransformation.originY = usableTop;
+        viewTransformation.update(usableWidth, usableHeight, xServer.screenInfo.width, xServer.screenInfo.height);
     }
 
     @Override
@@ -157,6 +173,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         if (toggleFullscreen) {
             fullscreen = !fullscreen;
             toggleFullscreen = false;
+            updateViewTransformation(surfaceWidth, surfaceHeight);
             viewportNeedsUpdate = true;
         }
 
@@ -167,49 +184,19 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     }
 
     protected void drawFrame() {
-        if (taskFocusMode && focusVirtualW > 0 && focusVirtualH > 0 && focusScreenW > 0 && focusScreenH > 0 && surfaceWidth > 0 && surfaceHeight > 0) {
-            if (viewportNeedsUpdate) {
-                GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight);
-                viewportNeedsUpdate = false;
-            }
-            float kx = xServer.screenInfo.width / (float)Math.max(1, surfaceWidth);
-            float ky = xServer.screenInfo.height / (float)Math.max(1, surfaceHeight);
-            float scaleX = (focusScreenW / (float)focusVirtualW) * kx;
-            float scaleY = (focusScreenH / (float)focusVirtualH) * ky;
-            float dx = focusScreenX * kx - focusVirtualX * scaleX;
-            float dy = focusScreenY * ky - focusVirtualY * scaleY;
-            XForm.set(tmpXForm2, dx, dy, scaleX, scaleY);
-            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-            renderWindows();
-            return;
-        }
-
-        if (transparentBackground) {
-            GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight);
-            GLES20.glClearColor(0f, 0f, 0f, 0f);
-            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-            renderWallpaper();
-            applyContentViewport();
-        }
-        else {
-            applyContentViewport();
-            GLES20.glClearColor(11.0f / 255.0f, 17.0f / 255.0f, 24.0f / 255.0f, 1.0f);
-            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-            if (desktopBackgroundEnabled) renderBackground();
-        }
+        applyContentViewport();
         viewportNeedsUpdate = false;
+        GLES20.glClearColor(11.0f / 255.0f, 17.0f / 255.0f, 24.0f / 255.0f, 1.0f);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
 
         float pointerX = 0;
         float pointerY = 0;
-        float magnifierZoom = !screenOffsetYRelativeToCursor ? this.magnifierZoom : 1.0f;
+        float magnifierZoom = this.magnifierZoom;
 
         if (magnifierZoom != 1.0f) {
             pointerX = Mathf.clamp(xServer.pointer.getX() * magnifierZoom - xServer.screenInfo.width * 0.5f, 0, xServer.screenInfo.width * Math.abs(1.0f - magnifierZoom));
-        }
-
-        if (screenOffsetYRelativeToCursor || magnifierZoom != 1.0f) {
-            float scaleY = magnifierZoom != 1.0f ? Math.abs(1.0f - magnifierZoom) : 0.5f;
-            float offsetY = xServer.screenInfo.height * (screenOffsetYRelativeToCursor ? 0.25f : 0.5f);
+            float scaleY = Math.abs(1.0f - magnifierZoom);
+            float offsetY = xServer.screenInfo.height * 0.5f;
             pointerY = Mathf.clamp(xServer.pointer.getY() * magnifierZoom - offsetY, 0, xServer.screenInfo.height * scaleY);
         }
 
@@ -261,147 +248,11 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         xServerView.requestRender();
     }
 
-    private boolean isWindowVisibleInCurrentMode(Window window) {
-        if (window.isWineShellWindow()) return false;
-        boolean hasHiddenFilter = hiddenWindowIdsEnabled && hiddenWindowIds.length > 0;
-        if (!taskFocusMode && !hasHiddenFilter) return true;
-        Window top = window.getAppTopLevelWindow();
-        if (hasHiddenFilter) {
-            for (int id : hiddenWindowIds) {
-                if (id == top.id) return false;
-            }
-        }
-        if (!taskFocusMode) return true;
-        if (taskFocusWindowIds.length == 0) return false;
-        for (int id : taskFocusWindowIds) {
-            if (id == top.id) return true;
-        }
-        return false;
-    }
-
-    /** 隐藏指定顶层窗口（用于最小化任务），不影响其他窗口渲染。 */
-    public void setHiddenWindowIds(int[] windowIds) {
-        hiddenWindowIdsEnabled = true;
-        hiddenWindowIds = windowIds != null ? windowIds.clone() : new int[0];
-        xServerView.queueEvent(this::updateScene);
-        xServerView.requestRender();
-    }
-
-    public void clearHiddenWindowIds() {
-        if (!hiddenWindowIdsEnabled && hiddenWindowIds.length == 0) return;
-        hiddenWindowIdsEnabled = false;
-        hiddenWindowIds = new int[0];
-        xServerView.queueEvent(this::updateScene);
-        xServerView.requestRender();
-    }
-
-    private void renderBackground() {
-        backgroundMaterial.use();
-        backgroundMaterial.setUniformColor(backgroundMaterial.uniforms.topColor, 0x1d2f45);
-        backgroundMaterial.setUniformColor(backgroundMaterial.uniforms.bottomColor, 0x0b1118);
-        quadVertices.bind(backgroundMaterial.programId);
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, quadVertices.count());
-        quadVertices.disable();
-    }
-
-    /** 只显示任务关联的 X11 窗口，并把 focusVirtualRect 等比映射到屏幕上的 focusScreenRect。 */
-    public void setTaskFocus(int[] windowIds, Rect virtualRect, Rect screenRect) {
-        if (windowIds == null || virtualRect == null || screenRect == null || windowIds.length == 0) {
-            clearTaskFocus();
-            return;
-        }
-        taskFocusWindowIds = windowIds.clone();
-        focusVirtualX = virtualRect.left;
-        focusVirtualY = virtualRect.top;
-        focusVirtualW = virtualRect.width();
-        focusVirtualH = virtualRect.height();
-        focusScreenX = screenRect.left;
-        focusScreenY = screenRect.top;
-        focusScreenW = screenRect.width();
-        focusScreenH = screenRect.height();
-        taskFocusMode = true;
-        xServerView.queueEvent(() -> {
-            viewportNeedsUpdate = true;
-            updateScene();
-        });
-        xServerView.requestRender();
-    }
-
-    public void clearTaskFocus() {
-        if (!taskFocusMode) return;
-        taskFocusMode = false;
-        taskFocusWindowIds = new int[0];
-        xServerView.queueEvent(() -> {
-            viewportNeedsUpdate = true;
-            updateScene();
-        });
-        xServerView.requestRender();
-    }
-
-    public boolean isTaskFocusMode() {
-        return taskFocusMode;
-    }
-
-    public void setDesktopBackgroundEnabled(boolean enabled) {
-        if (desktopBackgroundEnabled == enabled) return;
-        desktopBackgroundEnabled = enabled;
-        xServerView.requestRender();
-    }
-
-    public void setTransparentBackground(boolean enabled) {
-        if (transparentBackground == enabled) return;
-        transparentBackground = enabled;
-        xServerView.queueEvent(() -> {
-            viewportNeedsUpdate = true;
-            GLES20.glClearColor(enabled ? 0f : 11.0f / 255.0f, enabled ? 0f : 17.0f / 255.0f,
-                    enabled ? 0f : 24.0f / 255.0f, enabled ? 0f : 1f);
-        });
-        xServerView.requestRender();
-    }
-
-    public void setWallpaperBitmap(Bitmap bitmap) {
-        if (bitmap == null) return;
-        xServerView.queueEvent(() -> {
-            wallpaperDrawable = Drawable.fromBitmap(bitmap);
-            viewportNeedsUpdate = true;
-        });
-        xServerView.requestRender();
-    }
-
-    private void renderWallpaper() {
-        if (wallpaperDrawable == null) {
-            renderBackground();
-            return;
-        }
-        synchronized (wallpaperDrawable.renderLock) {
-            Texture texture = wallpaperDrawable.getTexture();
-            if (texture == null) {
-                texture = new Texture(wallpaperDrawable);
-                wallpaperDrawable.setTexture(texture);
-            }
-            texture.updateFromDrawable();
-
-            wallpaperMaterial.use();
-            quadVertices.bind(wallpaperMaterial.programId);
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture.getTextureId());
-            wallpaperMaterial.setUniformInt(wallpaperMaterial.uniforms.screenTexture, 0);
-            wallpaperMaterial.setUniformBool(wallpaperMaterial.uniforms.flipY, texture.isFlipY());
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, quadVertices.count());
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
-            quadVertices.disable();
-        }
-    }
-
     private void applyContentViewport() {
-        if (fullscreen) {
-            GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight);
-        }
-        else {
-            int viewportY = contentBottomInset + viewTransformation.viewOffsetY;
-            GLES20.glViewport(viewTransformation.viewOffsetX, viewportY,
-                    viewTransformation.viewWidth, viewTransformation.viewHeight);
-        }
+        int x = viewTransformation.originX + viewTransformation.viewOffsetX;
+        int top = viewTransformation.originY + viewTransformation.viewOffsetY;
+        int y = surfaceHeight - top - viewTransformation.viewHeight;
+        GLES20.glViewport(x, Math.max(0, y), viewTransformation.viewWidth, viewTransformation.viewHeight);
     }
 
     private void renderCursorDrawable(Drawable drawable, int x, int y) {
@@ -521,7 +372,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     private void collectRenderableWindows(Window window, int x, int y) {
         if (!window.isRenderable()) return;
-        if (window != xServer.windowManager.rootWindow && window.attributes.isViewable() && isWindowVisibleInCurrentMode(window)) {
+        if (window != xServer.windowManager.rootWindow && window.attributes.isViewable()) {
             Window parent = window.getParent();
             boolean transparent = window.attributes.isTransparent() || parent.attributes.isTransparent() || parent.isLayered() || window.isLayered();
 
@@ -602,13 +453,8 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         this.cursorForeColor = ColorUtils.calculateLuminance(cursorColor) < 0.5f ? 0xffffff : 0x000000;
     }
 
-    public boolean isScreenOffsetYRelativeToCursor() {
-        return screenOffsetYRelativeToCursor;
-    }
-
-    public void setScreenOffsetYRelativeToCursor(boolean screenOffsetYRelativeToCursor) {
-        this.screenOffsetYRelativeToCursor = screenOffsetYRelativeToCursor;
-        xServerView.requestRender();
+    public ViewTransformation getViewTransformation() {
+        return viewTransformation;
     }
 
     public boolean isForceWindowsFullscreen() {

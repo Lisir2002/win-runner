@@ -86,6 +86,20 @@
                         android:text="@string/move_cursor_to_touchpoint" />
 
                     <CheckBox
+                        android:id="@+id/CBShowImeOnWindowTap"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/show_ime_on_window_tap"
+                        android:layout_marginTop="8dp" />
+
+                    <CheckBox
+                        android:id="@+id/CBHideImeOnOutsideTap"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/hide_ime_on_outside_tap"
+                        android:layout_marginTop="8dp" />
+
+                    <CheckBox
                         android:id="@+id/CBCapturePointerOnExternalMouse"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"

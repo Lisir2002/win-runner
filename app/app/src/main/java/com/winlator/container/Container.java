@@ -7,7 +7,6 @@ import com.winlator.core.FileUtils;
 import com.winlator.core.KeyValueSet;
 import com.winlator.core.WineInfo;
 import com.winlator.core.WineThemeManager;
-import com.winlator.display.DisplayMode;
 import com.winlator.widget.FrameRating;
 import com.winlator.xenvironment.RootFS;
 
@@ -19,7 +18,7 @@ import java.util.Iterator;
 
 public class Container {
     public static final String DEFAULT_ENV_VARS = "ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB mesa_glthread=true WINEESYNC=1 TU_DEBUG=noconform";
-    public static final String DEFAULT_SCREEN_SIZE = "1280x720";
+    public static final String DEFAULT_SCREEN_SIZE = "1920";
     public static final String DEFAULT_AUDIO_DRIVER = AudioDrivers.ALSA;
     public static final String DEFAULT_DXWRAPPER = DXWrappers.DXVK;
     public static final String DEFAULT_WINCOMPONENTS = "direct3d=1,directsound=1,directmusic=1,directshow=0,directplay=0,xaudio=1,vcrun2005=0,vcrun2010=1,wmdecoder=1";
@@ -250,14 +249,6 @@ public class Container {
 
     public File getIconsDir(int size) {
         return new File(rootDir, ".local/share/icons/hicolor/"+size+"x"+size+"/apps/");
-    }
-
-    public DisplayMode getDisplayMode() {
-        return DisplayMode.parse(getExtra("displayMode", DisplayMode.DESKTOP.id));
-    }
-
-    public void setDisplayMode(DisplayMode mode) {
-        putExtra("displayMode", (mode != null ? mode : DisplayMode.DESKTOP).id);
     }
 
     public String getDesktopTheme() {

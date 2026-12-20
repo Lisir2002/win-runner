@@ -37,6 +37,7 @@ public class XServerTextInjector {
     private final Handler handler;
     private final ArrayDeque<Op> queue = new ArrayDeque<>();
     private boolean scheduled = false;
+    private boolean suspended = false;
 
     private final Runnable stepRunnable = new Runnable() {
         @Override
@@ -54,8 +55,18 @@ public class XServerTextInjector {
         this.handler = new Handler(Looper.getMainLooper());
     }
 
+    /** 壳内输入控件聚焦时挂起 Wine 文本注入，避免按键落到后台窗口。 */
+    public void setSuspended(boolean suspended) {
+        this.suspended = suspended;
+        if (suspended) clear();
+    }
+
+    public boolean isSuspended() {
+        return suspended;
+    }
+
     public void typeText(CharSequence text) {
-        if (text == null || text.length() == 0) return;
+        if (suspended || text == null || text.length() == 0) return;
         int i = 0;
         while (i < text.length()) {
             int cp = Character.codePointAt(text, i);
@@ -77,17 +88,19 @@ public class XServerTextInjector {
     }
 
     public void backspace(int count) {
+        if (suspended) return;
         for (int i = 0; i < count; i++) queue.add(new Op(XKeycode.KEY_BKSP));
         if (count > 0) scheduleNext(0);
     }
 
     public void delete(int count) {
+        if (suspended) return;
         for (int i = 0; i < count; i++) queue.add(new Op(XKeycode.KEY_DEL));
         if (count > 0) scheduleNext(0);
     }
 
     public void pressKey(XKeycode key) {
-        if (key == null) return;
+        if (suspended || key == null) return;
         queue.add(new Op(key));
         scheduleNext(0);
     }

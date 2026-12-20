@@ -435,4 +435,25 @@
     <string name="mode_to_desktop">桌面模式</string>
     <string name="mode_to_mobile">手机模式</string>
     <string name="native_page_unavailable">原生页面不可用</string>
+    <string name="control_touchpad">触控板</string>
+    <string name="control_display">显示</string>
+    <string name="control_more">更多</string>
+    <string name="control_bar_handle">功能行把手</string>
+    <string name="touchpad_mode_relative">触控板模式（滑动移动指针）</string>
+    <string name="touchpad_mode_direct">点哪指哪（直接在触点上点击）</string>
+    <string name="display_config_title">显示</string>
+    <string name="display_config_summary">工作区 %1$d×%2$d · 虚拟桌面 %3$s · DPI %4$d（%5$d%%）</string>
+    <string name="screen_tier_power_saver">省电（长边 1280）</string>
+    <string name="screen_tier_balanced">均衡（长边 1920）</string>
+    <string name="screen_tier_high">高清（长边 2560）</string>
+    <string name="screen_tier_native">原生（不设上限）</string>
+    <string name="display_tier_switch_confirm">切换显示档位会重启 Wine 桌面，是否继续？</string>
+    <string name="exit_container_confirm_title">退出容器</string>
+    <string name="exit_container_confirm_message">确定退出当前容器会话？</string>
+    <string name="session_rebuild_title">屏幕尺寸已变化</string>
+    <string name="session_rebuild_message">屏幕几何发生变化，需要重启 Wine 桌面以适配新的工作区与虚拟分辨率，是否现在重启？</string>
+    <string name="session_rebuild_later">暂不重启</string>
+    <string name="session_rebuild_now">重启会话</string>
+    <string name="show_ime_on_window_tap">点击窗口时自动显示键盘</string>
+    <string name="hide_ime_on_outside_tap">点击键盘以外区域收起键盘</string>
 </resources>
