@@ -332,4 +332,5 @@
     <string name="module_category_runtime">运行时</string>
     <string name="module_category_component">组件</string>
     <string name="module_category_driver">驱动</string>
+    <string name="module_missing_oneclick">一键全部安装</string>
 </resources>

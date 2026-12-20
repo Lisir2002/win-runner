@@ -211,9 +211,19 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     }
 
     public void openModuleMarket() {
+        openModuleMarket(false);
+    }
+
+    public void openModuleMarket(boolean installRequired) {
         NavigationView navigationView = findViewById(R.id.NavigationView);
         if (navigationView != null) navigationView.setCheckedItem(R.id.menu_item_module_market);
-        showFragment(new ModuleMarketFragment());
+        ModuleMarketFragment fragment = new ModuleMarketFragment();
+        if (installRequired) {
+            Bundle arguments = new Bundle();
+            arguments.putBoolean("auto_install_required", true);
+            fragment.setArguments(arguments);
+        }
+        showFragment(fragment);
     }
 
     public void showFragment(Fragment fragment) {

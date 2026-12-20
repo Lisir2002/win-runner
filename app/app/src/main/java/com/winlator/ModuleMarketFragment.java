@@ -42,6 +42,7 @@ public class ModuleMarketFragment extends Fragment {
     private ModuleAdapter adapter;
     private final ArrayList<ModuleManager.Module> catalogModules = new ArrayList<>();
     private boolean loading;
+    private boolean autoInstallRequired;
 
     @Nullable
     @Override
@@ -67,8 +68,10 @@ public class ModuleMarketFragment extends Fragment {
         recyclerView.setAdapter(adapter);
 
         refreshButton.setOnClickListener((v) -> refreshCatalog(true));
+        autoInstallRequired = getArguments() != null && getArguments().getBoolean("auto_install_required", false);
 
         setCatalog(ModuleManager.getCatalog(requireContext()));
+        adapter.startRequiredDownloads();
         refreshCatalog(false);
     }
 
@@ -102,6 +105,7 @@ public class ModuleMarketFragment extends Fragment {
             if (fromNetwork) {
                 hintView.setText(R.string.module_market_hint);
                 setCatalog(modules);
+                adapter.startRequiredDownloads();
             }
             else {
                 hintView.setText(R.string.module_market_offline_hint);
@@ -233,6 +237,14 @@ public class ModuleMarketFragment extends Fragment {
                     holder.actionButton.setText(R.string.module_download);
                     holder.actionButton.setOnClickListener((v) -> startDownload(module));
                 }
+            }
+        }
+
+        private void startRequiredDownloads() {
+            if (!isAdded() || !autoInstallRequired) return;
+            ArrayList<ModuleManager.Module> missing = ModuleManager.getMissingRequiredModules(requireContext());
+            for (ModuleManager.Module module : missing) {
+                if (!downloadingIds.contains(module.id)) startDownload(module);
             }
         }
 

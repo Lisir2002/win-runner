@@ -12,6 +12,7 @@ import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.PopupMenu;
 import android.widget.TextView;
@@ -95,11 +96,14 @@ public class ContainersFragment extends Fragment {
                 for (ModuleManager.Module module : missingModules) {
                     message.append("\n• ").append(module.name).append("（").append(ModuleManager.formatSize(module.size)).append("）");
                 }
-                ContentDialog dialog = new ContentDialog(getActivity());
+                ContentDialog dialog = new ContentDialog(getActivity(), R.layout.module_missing_dialog);
                 dialog.setTitle(R.string.module_missing_dialog_title);
-                dialog.setMessage(message.toString(), R.drawable.content_dialog_type_alert);
+                TextView missingList = dialog.findViewById(R.id.TVMissingList);
+                missingList.setText(message.toString());
+                Button confirmButton = dialog.findViewById(R.id.BTConfirm);
+                confirmButton.setText(R.string.module_missing_oneclick);
                 dialog.setOnConfirmCallback(() -> {
-                    if (getActivity() instanceof MainActivity) ((MainActivity)getActivity()).openModuleMarket();
+                    if (getActivity() instanceof MainActivity) ((MainActivity)getActivity()).openModuleMarket(true);
                 });
                 dialog.show();
                 return true;
