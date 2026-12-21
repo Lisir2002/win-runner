@@ -133,6 +133,8 @@
     <string name="process_name">进程名称</string>
     <string name="memory">内存</string>
     <string name="battery">电池</string>
+    <string name="network_status">网络</string>
+    <string name="bluetooth_status">蓝牙</string>
     <string name="end_process">结束进程</string>
     <string name="new_task">新建任务</string>
     <string name="processes">进程</string>

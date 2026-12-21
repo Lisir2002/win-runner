@@ -75,6 +75,7 @@ import com.winlator.core.WineUtils;
 import com.winlator.display.DisplayConfig;
 import com.winlator.display.EdgeControlBar;
 import com.winlator.display.ImeController;
+import com.winlator.display.TaskbarStatusHud;
 import com.winlator.inputcontrols.ControlsProfile;
 import com.winlator.inputcontrols.ExternalController;
 import com.winlator.inputcontrols.InputControlsManager;
@@ -168,6 +169,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private Win32AppWorkarounds win32AppWorkarounds;
     private String screenEffectProfile;
     private EdgeControlBar edgeControlBar;
+    private TaskbarStatusHud taskbarStatusHud;
     private ImeController imeController;
 
     @Override
@@ -368,11 +370,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             environment.onResume();
         }
         ForegroundService.onResumeSession(this);
+        if (taskbarStatusHud != null) taskbarStatusHud.start();
     }
 
     @Override
     public void onPause() {
         LogManager.i("session", "paused");
+        if (taskbarStatusHud != null) taskbarStatusHud.stop();
         if (imeController != null) imeController.handlePauseOrFocusLost();
         ForegroundService.onPauseSession(this);
         super.onPause();
@@ -393,6 +397,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         LogManager.i("session", "destroyed");
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
+        if (taskbarStatusHud != null) taskbarStatusHud.stop();
         ForegroundService.stopSession(this);
         super.onDestroy();
     }
@@ -830,6 +835,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         edgeControlBar.setLocked(preferences.getBoolean("edge_bar_locked", false));
         edgeControlBar.setTouchpadDirectMode(touchpadView.isMoveCursorToTouchpoint());
         rootView.addView(edgeControlBar);
+
+        boolean darkTaskbarTheme = container != null && new WineThemeManager.ThemeInfo(container.getDesktopTheme()).theme == WineThemeManager.Theme.DARK;
+        taskbarStatusHud = new TaskbarStatusHud(this, darkTaskbarTheme);
+        rootView.addView(taskbarStatusHud, TaskbarStatusHud.defaultLayoutParams());
+        taskbarStatusHud.start();
 
         imeController = new ImeController(this, () -> inputControlsView.getVisibility() == View.VISIBLE ? inputControlsView : touchpadView);
         imeController.addListener(state -> {

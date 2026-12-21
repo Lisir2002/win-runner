@@ -151,6 +151,8 @@
     <string name="pid" translatable="false">PID</string>
     <string name="memory">Memory</string>
     <string name="battery">Battery</string>
+    <string name="network_status">Network</string>
+    <string name="bluetooth_status">Bluetooth</string>
     <string name="end_process">End Process</string>
     <string name="new_task">New Task</string>
     <string name="processes">Processes</string>
