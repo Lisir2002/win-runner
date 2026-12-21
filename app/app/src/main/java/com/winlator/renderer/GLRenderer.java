@@ -57,6 +57,8 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private int rootCursorHotspotX;
     private int rootCursorHotspotY;
     private final ArrayList<RenderableWindow> renderableWindows = new ArrayList<>();
+    /** 待在下一帧刷新位置的窗口；拖动期间连续的几何变更先归集，避免每帧向 GL 线程投递队列任务。 */
+    private final java.util.Set<Window> pendingPositionUpdates = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
     private boolean forceWindowsFullscreen;
     private boolean fullscreen = false;
     private boolean toggleFullscreen = false;
@@ -172,6 +174,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
         XForm.makeTransform(tmpXForm2, -pointerX, -pointerY, magnifierZoom, magnifierZoom, 0);
 
+        flushPendingPositionUpdates();
         renderWindows();
         if (cursorVisible) renderCursor();
     }
@@ -204,7 +207,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         if (resized) {
             xServerView.queueEvent(this::updateScene);
         }
-        else xServerView.queueEvent(() -> updateWindowPosition(window));
+        else pendingPositionUpdates.add(window);
         xServerView.requestRender();
     }
 
@@ -385,6 +388,14 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
                 break;
             }
         }
+    }
+
+    private void flushPendingPositionUpdates() {
+        if (pendingPositionUpdates.isEmpty()) return;
+        try (XLock lock = xServer.lock(XServer.Lockable.WINDOW_MANAGER)) {
+            for (Window window : pendingPositionUpdates) updateWindowPosition(window);
+        }
+        pendingPositionUpdates.clear();
     }
 
     private void updateWindowPosition(Window window) {

@@ -60,6 +60,8 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
     }
 
     private void updatePointWindow() {
+        // 指针被隐式抓取（拖动、菜单等）时事件一律路由到抓取窗口，不再按坐标重走命中树。
+        if (xServer.grabManager.getWindow() != null) return;
         Window pointWindow = xServer.windowManager.findPointWindow(xServer.pointer.getClampedX(), xServer.pointer.getClampedY(), true);
         this.pointWindow = pointWindow != null ? pointWindow : xServer.windowManager.rootWindow;
     }
