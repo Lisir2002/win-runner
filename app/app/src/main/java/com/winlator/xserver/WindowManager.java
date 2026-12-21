@@ -220,6 +220,12 @@ public class WindowManager extends XResourceManager {
             newContent.setOffscreenStorage(oldContent.isOffscreenStorage());
             newContent.setOnDrawListener(() -> triggerOnUpdateWindowContent(window));
             window.setContent(newContent);
+            // 先把旧画面的重叠区域复制到新内容，避免重绘完成前窗口整片空白发黑。
+            short copyWidth = (short)Math.min(oldContent.width, newContent.width);
+            short copyHeight = (short)Math.min(oldContent.height, newContent.height);
+            if (copyWidth > 0 && copyHeight > 0) {
+                newContent.copyArea((short)0, (short)0, (short)0, (short)0, copyWidth, copyHeight, oldContent);
+            }
         }
 
         if (resized || window.getX() != x || window.getY() != y) {

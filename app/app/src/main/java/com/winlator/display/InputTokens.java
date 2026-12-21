@@ -18,6 +18,8 @@ public final class InputTokens {
     public static final int WINE_DOUBLE_CLICK_MILLIS = 500;
     /** Wine 双击判定的水平容差（SM_CXDOUBLECLK/2，单位像素）。 */
     public static final int WINE_DOUBLE_CLICK_HALF_WIDTH = 2;
+    /** 拖动起手逃离双击判定矩形的单边偏移（虚拟像素，横纵两个方向同时超出容差）。 */
+    public static final int WINE_DOUBLE_CLICK_ESCAPE_OFFSET = 14;
     /** 轻点抬起后到释放左键的延迟，保证窗口收到完整的按下与抬起。 */
     public static final int LEFT_RELEASE_DELAY_MILLIS = 30;
     public static final int LONG_PRESS_MILLIS = 520;

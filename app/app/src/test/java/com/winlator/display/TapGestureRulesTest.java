@@ -39,4 +39,14 @@ public class TapGestureRulesTest {
         assertFalse(TapGestureRules.withinWineDoubleClickRect(0, -2));
         assertFalse(TapGestureRules.withinWineDoubleClickRect(offset, 0));
     }
+
+    @Test
+    public void escapeDeltaAwayFromEdgesOnBothAxes() {
+        assertEquals(14, TapGestureRules.escapeDeltaX(100, 1920));
+        assertEquals(-14, TapGestureRules.escapeDeltaX(1910, 1920));
+        int dy = TapGestureRules.escapeDeltaY(100, 1080);
+        assertTrue(dy >= 4);
+        assertEquals(-dy, TapGestureRules.escapeDeltaY(1079, 1080));
+        assertFalse(TapGestureRules.withinWineDoubleClickRect(14, dy));
+    }
 }

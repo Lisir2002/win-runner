@@ -296,18 +296,20 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
 
     /**
      * 注入双击第二下的左键按下。forDrag=false 时保持第一下落点以便系统识别双击；
-     * forDrag=true 时让指针先偏离双击判定矩形，按普通按下进入拖动（窗口移动、图标拖拽等）。
+     * forDrag=true 时让指针横纵两个方向同时偏离双击判定矩形，按普通按下进入拖动（窗口移动、图标拖拽等）。
      */
     private void deliverSecondTapPress(final Finger finger, boolean forDrag) {
         if (!isEnabled() || !pointerButtonLeftEnabled || finger.secondTapPressed) return;
         flushPendingLeftRelease();
         if (xServer.pointer.isButtonPressed(Pointer.Button.BUTTON_LEFT)) return;
 
+        int escapeDx = 0;
+        int escapeDy = 0;
         if (forDrag) {
             if (moveCursorToTouchpoint) xServer.injectPointerMove(finger.x, finger.y);
-            int offset = TapGestureRules.doubleClickEscapeOffset();
-            if (xServer.pointer.getX() + offset >= xServer.screenInfo.width) offset = -offset;
-            xServer.injectPointerMoveDelta(offset, 0);
+            escapeDx = TapGestureRules.escapeDeltaX(xServer.pointer.getX(), xServer.screenInfo.width);
+            escapeDy = TapGestureRules.escapeDeltaY(xServer.pointer.getY(), xServer.screenInfo.height);
+            xServer.injectPointerMoveDelta(escapeDx, escapeDy);
         }
         else if (moveCursorToTouchpoint) {
             xServer.injectPointerMove(lastTapX, lastTapY);
@@ -316,6 +318,12 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT);
         fingerPointerButtonLeft = finger;
         finger.secondTapPressed = true;
+
+        if (forDrag) {
+            // 按下记录在逃离点后把指针归位到手指落点，后续跟手位移与手指保持一致。
+            if (moveCursorToTouchpoint) xServer.injectPointerMove(finger.x, finger.y);
+            else xServer.injectPointerMoveDelta(-escapeDx, -escapeDy);
+        }
     }
 
     private void flushPendingLeftRelease() {
@@ -390,6 +398,9 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
             case 1:
                 if (finger1.secondTap) {
                     lastTapTime = 0;
+                    lastTapPressTime = 0;
+                    lastTapX = 0;
+                    lastTapY = 0;
                     if (!finger1.secondTapPressed) {
                         // 第二下快速抬起：补发第二下按下，与第一下组成系统识别的鼠标双击
                         deliverSecondTapPress(finger1, false);
