@@ -1,0 +1,52 @@
+[
+    {
+        "name": "此电脑",
+        "path": "C:/windows/wfm.exe",
+        "iconLocation": "shell32.dll",
+        "iconIndex": -16
+    },
+    {
+        "name": "回收站",
+        "path": "C:/windows/explorer.exe",
+        "arguments": "::{645FF040-5081-101B-9F08-00AA002F954E}",
+        "iconLocation": "shell32.dll",
+        "iconIndex": -32
+    },
+    {
+        "name": "7-Zip",
+        "path": "Z:/opt/apps/7-Zip/7zFM.exe"
+    },
+    {
+        "name": "记事本",
+        "path": "C:/windows/notepad.exe"
+    },
+    {
+        "name": "写字板",
+        "path": "C:/windows/system32/write.exe",
+        "iconLocation": "Z:/opt/wine/lib/wine/i386-windows/wordpad.exe"
+    },
+    {
+        "name": "扫雷",
+        "path": "C:/windows/system32/winemine.exe"
+    },
+    {
+        "name": "任务管理器",
+        "path": "C:/windows/system32/taskmgr.exe"
+    },
+    {
+        "name": "注册表编辑器",
+        "path": "C:/windows/regedit.exe"
+    },
+    {
+        "name": "命令提示符",
+        "path": "C:/windows/system32/cmd.exe"
+    },
+    {
+        "name": "Wine 配置",
+        "path": "C:/windows/system32/winecfg.exe"
+    },
+    {
+        "name": "GPUInfo",
+        "path": "Z:/opt/apps/GPUInfo.exe"
+    }
+]

@@ -67,6 +67,7 @@ import com.winlator.core.ProcessHelper;
 import com.winlator.core.StringUtils;
 import com.winlator.core.TarCompressorUtils;
 import com.winlator.core.Win32AppWorkarounds;
+import com.winlator.core.WineDesktopIcons;
 import com.winlator.core.WineInfo;
 import com.winlator.core.WineInstaller;
 import com.winlator.core.WineRegistryEditor;
@@ -634,6 +635,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
 
         WineStartMenuCreator.create(this, container);
+        if (WineDesktopIcons.create(this, container)) containerDataChanged = true;
         WineUtils.createDosdevicesSymlinks(container, true);
 
         String startupSelection = String.valueOf(container.getStartupSelection());
