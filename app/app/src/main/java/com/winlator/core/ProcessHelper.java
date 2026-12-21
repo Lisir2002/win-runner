@@ -293,6 +293,32 @@ public abstract class ProcessHelper {
         }
     }
 
+    /** 结束仍在本应用 UID 下运行的 box64/Wine 相关进程，避免常驻来宾进程在会话结束后残留。 */
+    public static void killGuestProcesses() {
+        File procFile = new File("/proc");
+        String[] pids = procFile.list((file, name) -> (new File(file, name)).isDirectory() && name.matches("[0-9]+"));
+        if (pids == null) return;
+
+        int myPid = Process.myPid();
+        int myUid = Process.myUid();
+        for (String pidText : pids) {
+            try {
+                int pid = Integer.parseInt(pidText);
+                if (pid == myPid) continue;
+                if (Os.stat("/proc/" + pid).st_uid != myUid) continue;
+
+                List<String> cmdline = getProcessCmdLine(pid);
+                String command = String.join(" ", cmdline);
+                String name = getProcessName(pid);
+                boolean guest = command.contains("box64") || command.contains("wineserver") ||
+                               command.contains("/opt/wine") || command.contains("/rootfs/") ||
+                               name.contains("wine") || name.endsWith(".exe");
+                if (guest) killProcess(pid);
+            }
+            catch (Exception ignored) {}
+        }
+    }
+
     public static List<PStat> getChildProcesses() {
         File procFile = new File("/proc");
         String[] pids = procFile.list((file, name) -> (new File(file, name)).isDirectory() && name.matches("[0-9]+"));

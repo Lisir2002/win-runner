@@ -25,8 +25,6 @@ import androidx.fragment.app.FragmentManager;
 import androidx.preference.PreferenceManager;
 
 import com.google.android.material.navigation.NavigationView;
-import com.winlator.contentdialog.AboutDialog;
-import com.winlator.contentdialog.DebugDialog;
 import com.winlator.core.AppUtils;
 import com.winlator.core.Callback;
 import com.winlator.core.LocaleHelper;
@@ -203,13 +201,13 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
                 showFragment(new ModuleMarketFragment());
                 break;
             case R.id.menu_item_logs:
-                (new DebugDialog(this)).show();
+                showFragment(new LogsFragment());
                 break;
             case R.id.menu_item_settings:
                 showFragment(new SettingsFragment());
                 break;
             case R.id.menu_item_about:
-                (new AboutDialog(this)).show();
+                showFragment(new AboutFragment());
                 break;
         }
         return true;

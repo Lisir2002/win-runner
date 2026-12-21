@@ -37,6 +37,7 @@
     <string name="profile_name">方案名称</string>
     <string name="name">名称</string>
     <string name="ok">确定</string>
+    <string name="close">关闭</string>
     <string name="cancel">取消</string>
     <string name="untitled">未命名</string>
     <string name="no_profile_selected">未选择配置方案</string>

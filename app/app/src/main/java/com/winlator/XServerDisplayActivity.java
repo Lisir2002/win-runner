@@ -42,12 +42,10 @@ import com.winlator.container.ContainerManager;
 import com.winlator.container.DXWrappers;
 import com.winlator.container.GraphicsDrivers;
 import com.winlator.container.Shortcut;
-import com.winlator.contentdialog.ActiveWindowsDialog;
 import com.winlator.contentdialog.AudioDriverConfigDialog;
 import com.winlator.contentdialog.ContentDialog;
 import com.winlator.contentdialog.DXVKConfigDialog;
 import com.winlator.contentdialog.DebugDialog;
-import com.winlator.contentdialog.ScreenEffectDialog;
 import com.winlator.contentdialog.TurnipConfigDialog;
 import com.winlator.contentdialog.VKD3DConfigDialog;
 import com.winlator.contentdialog.VirGLConfigDialog;
@@ -81,6 +79,13 @@ import com.winlator.inputcontrols.ControlsProfile;
 import com.winlator.inputcontrols.ExternalController;
 import com.winlator.inputcontrols.InputControlsManager;
 import com.winlator.math.Mathf;
+import com.winlator.page.SessionActiveWindowsPage;
+import com.winlator.page.SessionInputControlsPage;
+import com.winlator.page.SessionLogsPage;
+import com.winlator.page.SessionPage;
+import com.winlator.page.SessionScreenEffectPage;
+import com.winlator.page.SessionTaskManagerPage;
+import com.winlator.page.SessionTouchpadHelpPage;
 import com.winlator.renderer.GLRenderer;
 import com.winlator.services.ForegroundService;
 import com.winlator.widget.FrameRating;
@@ -88,7 +93,6 @@ import com.winlator.widget.InputControlsView;
 import com.winlator.widget.MagnifierView;
 import com.winlator.widget.TouchpadView;
 import com.winlator.widget.XServerView;
-import com.winlator.winhandler.TaskManagerDialog;
 import com.winlator.winhandler.WinHandler;
 import com.winlator.xconnector.UnixSocketConfig;
 import com.winlator.xenvironment.RootFS;
@@ -120,6 +124,7 @@ import java.util.List;
 import java.util.concurrent.Executors;
 
 public class XServerDisplayActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
+    private static final String WINHANDLER_KEEPALIVE_REVISION = "1";
     private XServerView xServerView;
     private InputControlsView inputControlsView;
     private TouchpadView touchpadView;
@@ -158,6 +163,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private boolean capturePointerOnExternalMouse = true;
     private MagnifierView magnifierView;
     private DebugDialog debugDialog;
+    private SessionPage currentPage;
     public int frameRatingWindowId = -1;
     private Win32AppWorkarounds win32AppWorkarounds;
     private String screenEffectProfile;
@@ -393,7 +399,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     public void onBackPressed() {
-        // 返回语义链：收键盘 → 收功能条 → 关抽屉 → 退出确认。
+        // 返回语义链：关日志覆盖页 → 收键盘 → 收功能条 → 关抽屉 → 退出确认。
+        if (currentPage != null && currentPage.isShown()) {
+            currentPage.onBackPressed();
+            return;
+        }
         if (imeController != null && imeController.isActive()) {
             imeController.hide();
             return;
@@ -515,20 +525,17 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 drawerLayout.closeDrawers();
                 break;
             case R.id.menu_item_input_controls:
-                showInputControlsDialog();
-                drawerLayout.closeDrawers();
+                openSessionPage(new SessionInputControlsPage(this));
                 break;
             case R.id.menu_item_toggle_fullscreen:
                 renderer.toggleFullscreen();
                 drawerLayout.closeDrawers();
                 break;
             case R.id.menu_item_task_manager:
-                (new TaskManagerDialog(this)).show();
-                drawerLayout.closeDrawers();
+                openSessionPage(new SessionTaskManagerPage(this));
                 break;
             case R.id.menu_item_active_windows:
-                (new ActiveWindowsDialog(this)).show();
-                drawerLayout.closeDrawers();
+                openSessionPage(new SessionActiveWindowsPage(this));
                 break;
             case R.id.menu_item_magnifier:
                 if (magnifierView == null) {
@@ -548,8 +555,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 drawerLayout.closeDrawers();
                 break;
             case R.id.menu_item_screen_effect:
-                (new ScreenEffectDialog(this)).show();
-                drawerLayout.closeDrawers();
+                openSessionPage(new SessionScreenEffectPage(this));
                 break;
             case R.id.menu_item_pip_mode:
                 PictureInPictureParams pipParams = (new PictureInPictureParams.Builder())
@@ -559,17 +565,33 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 drawerLayout.closeDrawers();
                 break;
             case R.id.menu_item_logs:
-                debugDialog.show();
-                drawerLayout.closeDrawers();
+                openSessionPage(new SessionLogsPage(this));
                 break;
             case R.id.menu_item_touchpad_help:
-                showTouchpadHelpDialog();
+                openSessionPage(new SessionTouchpadHelpPage(this));
                 break;
             case R.id.menu_item_exit:
                 exit();
                 break;
         }
         return true;
+    }
+
+    /** 在 Wine 画布所在 FrameLayout 之上打开全屏独立页，不触发 Activity 生命周期。 */
+    private void openSessionPage(SessionPage page) {
+        FrameLayout rootView = findViewById(R.id.FLXServerDisplay);
+        if (currentPage != null) currentPage.close();
+        currentPage = page;
+        page.setOnCloseCallback(() -> {
+            if (currentPage != page) return;
+            rootView.removeView(page);
+            if (page instanceof SessionLogsPage) ProcessHelper.removeDebugCallback((SessionLogsPage)page);
+            page.onClosed();
+            currentPage = null;
+        });
+        if (page instanceof SessionLogsPage) ProcessHelper.addDebugCallback((SessionLogsPage)page);
+        rootView.addView(page);
+        drawerLayout.closeDrawers();
     }
 
     public SharedPreferences getPreferences() {
@@ -608,6 +630,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             applyGeneralPatches(container);
             container.putExtra("appVersion", appVersion);
             container.putExtra("rfsVersion", rfsVersion);
+            containerDataChanged = true;
+        }
+
+        if (!WINHANDLER_KEEPALIVE_REVISION.equals(container.getExtra("winhandlerKeepAlive"))) {
+            applyWinHandlerKeepAlivePatch(container);
             containerDataChanged = true;
         }
 
@@ -935,61 +962,24 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 .show();
     }
 
-    private void showInputControlsDialog() {
-        final ContentDialog dialog = new ContentDialog(this, R.layout.input_controls_dialog);
-        dialog.setTitle(R.string.input_controls);
-        dialog.setIcon(R.drawable.icon_input_controls);
-
-        final Spinner sProfile = dialog.findViewById(R.id.SProfile);
-        Runnable loadProfileSpinner = () -> {
-            ArrayList<ControlsProfile> profiles = inputControlsManager.getProfiles(true);
-            ArrayList<String> profileItems = new ArrayList<>();
-            int selectedPosition = 0;
-            profileItems.add("-- "+getString(R.string.disabled)+" --");
-            for (int i = 0; i < profiles.size(); i++) {
-                ControlsProfile profile = profiles.get(i);
-                if (profile == inputControlsView.getProfile()) selectedPosition = i + 1;
-                profileItems.add(profile.getName());
-            }
-
-            sProfile.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, profileItems));
-            sProfile.setSelection(selectedPosition);
-        };
-        loadProfileSpinner.run();
-
-        final CheckBox cbRelativeMouseMovement = dialog.findViewById(R.id.CBRelativeMouseMovement);
-        cbRelativeMouseMovement.setChecked(xServer.isRelativeMouseMovement());
-
-        final CheckBox cbShowTouchscreenControls = dialog.findViewById(R.id.CBShowTouchscreenControls);
-        cbShowTouchscreenControls.setChecked(inputControlsView.isShowTouchscreenControls());
-
-        dialog.findViewById(R.id.BTSettings).setOnClickListener((v) -> {
-            int position = sProfile.getSelectedItemPosition();
-            Intent intent = new Intent(this, MainActivity.class);
-            intent.putExtra("edit_input_controls", true);
-            intent.putExtra("selected_profile_id", position > 0 ? inputControlsManager.getProfiles().get(position - 1).id : 0);
-            editInputControlsCallback = () -> {
-                hideInputControls();
-                inputControlsManager.loadProfiles(true);
-                loadProfileSpinner.run();
-            };
-            startActivityForResult(intent, MainActivity.EDIT_INPUT_CONTROLS_REQUEST_CODE);
-        });
-
-        dialog.setOnConfirmCallback(() -> {
-            xServer.setRelativeMouseMovement(cbRelativeMouseMovement.isChecked());
-            inputControlsView.setShowTouchscreenControls(cbShowTouchscreenControls.isChecked());
-            int position = sProfile.getSelectedItemPosition();
-            if (position > 0) {
-                showInputControls(inputControlsManager.getProfiles().get(position - 1));
-            }
-            else hideInputControls();
-        });
-
-        dialog.show();
+    public InputControlsManager getInputControlsManager() {
+        return inputControlsManager;
     }
 
-    private void showInputControls(ControlsProfile profile) {
+    /** 从会话内输入控件页跳转主界面编辑方案，返回后刷新页面下拉列表。 */
+    public void openInputControlsEditor(int profileId, SessionInputControlsPage page) {
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.putExtra("edit_input_controls", true);
+        intent.putExtra("selected_profile_id", profileId);
+        editInputControlsCallback = () -> {
+            hideInputControls();
+            inputControlsManager.loadProfiles(true);
+            if (currentPage == page && page.isAttachedToWindow()) page.loadProfiles();
+        };
+        startActivityForResult(intent, MainActivity.EDIT_INPUT_CONTROLS_REQUEST_CODE);
+    }
+
+    public void showInputControls(ControlsProfile profile) {
         inputControlsView.setVisibility(View.VISIBLE);
         inputControlsView.requestFocus();
         inputControlsView.setProfile(profile);
@@ -1003,7 +993,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         inputControlsView.invalidate();
     }
 
-    private void hideInputControls() {
+    public void hideInputControls() {
         inputControlsView.setShowTouchscreenControls(true);
         inputControlsView.setVisibility(View.GONE);
         inputControlsView.setProfile(null);
@@ -1084,14 +1074,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 if (changed || MainActivity.DEBUG_MODE) TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "graphics_driver/gladio-"+DefaultVersion.GLADIO+".tzst", rootDir);
                 break;
         }
-    }
-
-    private void showTouchpadHelpDialog() {
-        ContentDialog dialog = new ContentDialog(this, R.layout.touchpad_help_dialog);
-        dialog.setTitle(R.string.touchpad_help);
-        dialog.setIcon(R.drawable.icon_help);
-        dialog.findViewById(R.id.BTCancel).setVisibility(View.GONE);
-        dialog.show();
     }
 
     @Override
@@ -1395,6 +1377,19 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             }
             container.putExtra("audioDriver", audioDriver);
             container.saveData();
+        }
+    }
+
+    /**
+     * 替换来宾 winhandler.exe，去掉“无新进程后自动退出”的轮询分支。
+     * 该进程是虚拟桌面的常驻用户进程，退出后 Wine 服务端会在约 1 秒后自动关闭桌面。
+     */
+    private void applyWinHandlerKeepAlivePatch(Container container) {
+        File dstFile = new File(rootFS.getRootDir(), RootFS.WINEPREFIX+"/drive_c/windows/winhandler.exe");
+        FileUtils.copy(this, "patches/winhandler.exe", dstFile);
+        if (dstFile.length() > 0) {
+            container.putExtra("winhandlerKeepAlive", WINHANDLER_KEEPALIVE_REVISION);
+            LogManager.i("app", "desktop keepalive patch applied");
         }
     }
 

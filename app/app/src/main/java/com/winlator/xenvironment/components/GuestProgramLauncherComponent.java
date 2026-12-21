@@ -48,6 +48,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
                 Process.killProcess(pid);
                 pid = -1;
             }
+            ProcessHelper.killGuestProcesses();
         }
     }
 

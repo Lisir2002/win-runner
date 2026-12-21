@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="horizontal"
+    android:padding="8dp">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:background="@drawable/bordered_panel">
+
+        <LinearLayout
+            android:id="@+id/LLTableHead"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:background="@drawable/table_head_background">
+
+            <TextView
+                style="@style/TableHead"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:paddingLeft="8dp"
+                android:text="@string/process_name" />
+
+            <View style="@style/TableHeadRightLine" />
+
+            <TextView
+                style="@style/TableHead"
+                android:layout_width="72dp"
+                android:text="@string/pid" />
+
+            <View style="@style/TableHeadRightLine" />
+
+            <TextView
+                style="@style/TableHead"
+                android:layout_width="120dp"
+                android:text="@string/memory" />
+
+            <View style="@style/TableHeadRightLine" />
+
+            <View
+                style="@style/TableHead"
+                android:layout_width="44dp" />
+        </LinearLayout>
+
+        <View style="@style/TableHeadBottomLine" />
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent">
+
+                <LinearLayout
+                    android:id="@+id/LLProcessList"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </ScrollView>
+
+            <TextView
+                android:id="@+id/TVEmptyText"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:text="@string/no_items_to_display"
+                android:visibility="gone" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <ScrollView
+        android:layout_width="220dp"
+        android:layout_height="match_parent"
+        android:layout_marginLeft="10dp">
+
+        <LinearLayout
+            android:id="@+id/LLPanelList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </ScrollView>
+</LinearLayout>

@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="?attr/colorPrimarySurface"
+    android:clickable="true"
+    android:focusable="true">
+
+    <androidx.appcompat.widget.Toolbar
+        android:id="@+id/PageToolbar"
+        android:layout_width="match_parent"
+        android:layout_height="?attr/actionBarSize"
+        android:background="?attr/colorPrimary"
+        android:theme="@style/ThemeOverlay.AppCompat.Dark.ActionBar"
+        app:titleTextColor="#ffffff" />
+
+    <FrameLayout
+        android:id="@+id/PageContent"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <View
+        android:id="@+id/PageBottomDivider"
+        style="@style/HorizontalLine"
+        android:layout_marginTop="0dp"
+        android:layout_marginBottom="0dp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/PageBottomBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="?attr/colorSecondarySurface"
+        android:paddingLeft="12dp"
+        android:paddingRight="12dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="6dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/PageBottomText"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="?attr/colorPrimaryVariant"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/PageBottomPanel"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:visibility="gone" />
+
+        <Button
+            style="@style/ButtonNeutral"
+            android:id="@+id/PageReset"
+            android:layout_marginLeft="8dp"
+            android:text="@string/reset"
+            android:visibility="gone" />
+
+        <Button
+            style="@style/ButtonNeutral"
+            android:id="@+id/PageCancel"
+            android:layout_marginLeft="8dp"
+            android:text="@string/cancel" />
+
+        <Button
+            style="@style/ButtonPositive"
+            android:id="@+id/PageConfirm"
+            android:layout_marginLeft="8dp"
+            android:text="@string/ok" />
+    </LinearLayout>
+</LinearLayout>

@@ -37,6 +37,7 @@
     <string name="profile_name">Profile Name</string>
     <string name="name">Name</string>
     <string name="ok">OK</string>
+    <string name="close">Close</string>
     <string name="cancel">Cancel</string>
     <string name="untitled">Untitled</string>
     <string name="no_profile_selected">No profile selected</string>
