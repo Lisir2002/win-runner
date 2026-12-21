@@ -13,6 +13,7 @@ import android.view.inputmethod.InputConnection;
 import android.widget.FrameLayout;
 
 import com.winlator.display.InputTokens;
+import com.winlator.display.TapGestureRules;
 import com.winlator.renderer.GLRenderer;
 import com.winlator.renderer.ViewTransformation;
 import com.winlator.winhandler.MouseEventFlags;
@@ -21,8 +22,8 @@ import com.winlator.xserver.Pointer;
 import com.winlator.xserver.XServer;
 
 /**
- * 相对触控板与外接鼠标输入：单指滑动移动指针、轻点左键、长按右键、双指滚动与右键、
- * 四指轻点回调；坐标统一使用 GLRenderer 的 ViewTransformation 映射到虚拟桌面。
+ * 相对触控板与外接鼠标输入：单指滑动移动指针、轻点左键、双击左键、第二下按住拖动、
+ * 长按右键、双指滚动与右键、四指轻点回调；坐标统一使用 GLRenderer 的 ViewTransformation 映射到虚拟桌面。
  */
 public class TouchpadView extends View implements View.OnCapturedPointerListener {
     private static final byte MAX_FINGERS = 4;
@@ -31,7 +32,7 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
     public static final int MAX_TAP_MILLISECONDS = InputTokens.MAX_TAP_MILLISECONDS;
     public static final int MAX_TAP_TRAVEL_DISTANCE = InputTokens.MAX_TAP_TRAVEL_DISTANCE;
 
-    /** 单指轻点与双击回调，供输入法时机控制使用。 */
+    /** 单指轻点与双击回调，供界面外壳响应手势（输入法弹收由功能行与偏好项控制）。 */
     public interface TapListener {
         void onSingleTap(int virtualX, int virtualY);
         void onDoubleTap(int virtualX, int virtualY);
@@ -60,8 +61,12 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
     private final XServer xServer;
     private Runnable fourFingersTapCallback;
     private long lastTapTime = 0;
+    private long lastTapPressTime = 0;
     private int lastTapX = 0;
     private int lastTapY = 0;
+    private Finger doubleTapFinger = null;
+    private Runnable doubleTapDecisionRunnable = null;
+    private Runnable pendingLeftReleaseRunnable = null;
     private final float density;
     private final int edgeGestureGuard;
 
@@ -111,6 +116,10 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         private int lastX;
         private int lastY;
         private final long touchTime;
+        private boolean slopExceeded = false;
+        private boolean secondTap = false;
+        private boolean secondTapPressed = false;
+        private boolean secondTapDrag = false;
 
         public Finger(float viewX, float viewY) {
             float[] transformedPoint = toVirtual(viewX, viewY);
@@ -128,24 +137,17 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         }
 
         private int deltaX() {
-            float dx = (x - lastX) * sensitivity;
-            if (Math.abs(dx) > InputTokens.CURSOR_ACCELERATION_THRESHOLD) {
-                dx *= InputTokens.CURSOR_ACCELERATION;
-            }
-            return Math.round(dx);
+            return scaleDelta(x - lastX);
         }
 
         private int deltaY() {
-            float dy = (y - lastY) * sensitivity;
-            if (Math.abs(dy) > InputTokens.CURSOR_ACCELERATION_THRESHOLD) {
-                dy *= InputTokens.CURSOR_ACCELERATION;
-            }
-            return Math.round(dy);
+            return scaleDelta(y - lastY);
         }
 
         private boolean isTap() {
-            return (System.currentTimeMillis() - touchTime) < InputTokens.MAX_TAP_MILLISECONDS
-                    && travelDistance() < InputTokens.MAX_TAP_TRAVEL_DISTANCE;
+            return !slopExceeded
+                    && (System.currentTimeMillis() - touchTime) < InputTokens.MAX_TAP_MILLISECONDS
+                    && TapGestureRules.withinTapSlop(travelDistance());
         }
 
         private float travelDistance() {
@@ -177,11 +179,28 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
                 fingers[pointerId] = newFinger;
                 numFingers++;
 
-                if (numFingers == 1 && isEnabled() && longPressRightClickEnabled) {
-                    scheduleLongPress(pointerId, newFinger);
+                if (numFingers == 1 && isEnabled()) {
+                    long now = System.currentTimeMillis();
+                    if (TapGestureRules.isSecondTap(now, lastTapTime, newFinger.x, newFinger.y, lastTapX, lastTapY)) {
+                        // 快速第二下：先按住左键待命，抬起即双击，移动即拖动；不再触发长按右键
+                        newFinger.secondTap = true;
+                        doubleTapFinger = newFinger;
+                        lastTapTime = 0;
+                        cancelLongPressTimer();
+                        scheduleDoubleTapDecision(newFinger, now);
+                    }
+                    else if (longPressRightClickEnabled) {
+                        scheduleLongPress(pointerId, newFinger);
+                    }
                 }
                 else if (numFingers > 1) {
                     cancelLongPressTimer();
+                    if (doubleTapFinger != null && !doubleTapFinger.secondTapPressed) {
+                        // 第二下尚未落键又来了一根手指，按普通多指手势处理
+                        doubleTapFinger.secondTap = false;
+                        cancelDoubleTapDecision();
+                        doubleTapFinger = null;
+                    }
                 }
                 break;
             case MotionEvent.ACTION_MOVE:
@@ -219,6 +238,9 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
                 break;
             case MotionEvent.ACTION_CANCEL:
                 cancelLongPressTimer();
+                cancelDoubleTapDecision();
+                doubleTapFinger = null;
+                releasePointerButtonLeftNow();
                 for (byte i = 0; i < MAX_FINGERS; i++) fingers[i] = null;
                 numFingers = 0;
                 break;
@@ -253,6 +275,88 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         longPressPointerId = -1;
     }
 
+    private void scheduleDoubleTapDecision(final Finger finger, long now) {
+        cancelDoubleTapDecision();
+        long delay = Math.max(0, TapGestureRules.secondTapClickDeadline(lastTapPressTime) - now);
+        doubleTapDecisionRunnable = () -> {
+            doubleTapDecisionRunnable = null;
+            if (doubleTapFinger != finger || !isEnabled()) return;
+            // 按住未移动：在 Wine 双击时限内补发第二下按下，抬起后即完成双击
+            deliverSecondTapPress(finger, false);
+        };
+        postDelayed(doubleTapDecisionRunnable, delay);
+    }
+
+    private void cancelDoubleTapDecision() {
+        if (doubleTapDecisionRunnable != null) {
+            removeCallbacks(doubleTapDecisionRunnable);
+            doubleTapDecisionRunnable = null;
+        }
+    }
+
+    /**
+     * 注入双击第二下的左键按下。forDrag=false 时保持第一下落点以便系统识别双击；
+     * forDrag=true 时让指针先偏离双击判定矩形，按普通按下进入拖动（窗口移动、图标拖拽等）。
+     */
+    private void deliverSecondTapPress(final Finger finger, boolean forDrag) {
+        if (!isEnabled() || !pointerButtonLeftEnabled || finger.secondTapPressed) return;
+        flushPendingLeftRelease();
+        if (xServer.pointer.isButtonPressed(Pointer.Button.BUTTON_LEFT)) return;
+
+        if (forDrag) {
+            if (moveCursorToTouchpoint) xServer.injectPointerMove(finger.x, finger.y);
+            int offset = TapGestureRules.doubleClickEscapeOffset();
+            if (xServer.pointer.getX() + offset >= xServer.screenInfo.width) offset = -offset;
+            xServer.injectPointerMoveDelta(offset, 0);
+        }
+        else if (moveCursorToTouchpoint) {
+            xServer.injectPointerMove(lastTapX, lastTapY);
+        }
+
+        xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT);
+        fingerPointerButtonLeft = finger;
+        finger.secondTapPressed = true;
+    }
+
+    private void flushPendingLeftRelease() {
+        if (pendingLeftReleaseRunnable != null) {
+            Runnable runnable = pendingLeftReleaseRunnable;
+            removeCallbacks(runnable);
+            pendingLeftReleaseRunnable = null;
+            runnable.run();
+        }
+    }
+
+    private void releasePointerButtonLeftNow() {
+        if (pendingLeftReleaseRunnable != null) {
+            removeCallbacks(pendingLeftReleaseRunnable);
+            pendingLeftReleaseRunnable = null;
+        }
+        if (xServer.pointer.isButtonPressed(Pointer.Button.BUTTON_LEFT)) {
+            xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
+        }
+        fingerPointerButtonLeft = null;
+    }
+
+    private int scaleDelta(float delta) {
+        float d = delta * sensitivity;
+        if (Math.abs(d) > InputTokens.CURSOR_ACCELERATION_THRESHOLD) {
+            d *= InputTokens.CURSOR_ACCELERATION;
+        }
+        return Math.round(d);
+    }
+
+    private void injectPointerDelta(int dx, int dy) {
+        if (dx == 0 && dy == 0) return;
+        WinHandler winHandler = xServer.getWinHandler();
+        if (xServer.isRelativeMouseMovement()) {
+            if (winHandler != null) winHandler.mouseEvent(MouseEventFlags.MOVE, dx, dy, 0);
+        }
+        else {
+            xServer.injectPointerMoveDelta(dx, dy);
+        }
+    }
+
     public void setTapListener(TapListener tapListener) {
         this.tapListener = tapListener;
     }
@@ -278,24 +382,32 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
     }
 
     private void handleFingerUp(Finger finger1) {
+        if (finger1 == doubleTapFinger) {
+            cancelDoubleTapDecision();
+            doubleTapFinger = null;
+        }
         switch (numFingers) {
             case 1:
+                if (finger1.secondTap) {
+                    lastTapTime = 0;
+                    if (!finger1.secondTapPressed) {
+                        // 第二下快速抬起：补发第二下按下，与第一下组成系统识别的鼠标双击
+                        deliverSecondTapPress(finger1, false);
+                    }
+                    if (finger1.secondTapPressed && !finger1.secondTapDrag && tapListener != null) {
+                        tapListener.onDoubleTap(finger1.x, finger1.y);
+                    }
+                    break;
+                }
                 if (finger1.isTap()) {
                     if (moveCursorToTouchpoint) xServer.injectPointerMove(finger1.x, finger1.y);
                     pressPointerButtonLeft(finger1);
                     long now = System.currentTimeMillis();
-                    boolean doubleTap = (now - lastTapTime) <= InputTokens.DOUBLE_TAP_MILLISECONDS
-                            && Math.hypot(finger1.x - lastTapX, finger1.y - lastTapY) < 48;
-                    if (doubleTap) {
-                        lastTapTime = 0;
-                        if (tapListener != null) tapListener.onDoubleTap(finger1.x, finger1.y);
-                    }
-                    else {
-                        lastTapTime = now;
-                        lastTapX = finger1.x;
-                        lastTapY = finger1.y;
-                        if (tapListener != null) tapListener.onSingleTap(finger1.x, finger1.y);
-                    }
+                    lastTapTime = now;
+                    lastTapPressTime = now;
+                    lastTapX = finger1.x;
+                    lastTapY = finger1.y;
+                    if (tapListener != null) tapListener.onSingleTap(finger1.x, finger1.y);
                 }
                 break;
             case 2:
@@ -321,6 +433,22 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
 
     private void handleFingerMove(Finger finger1) {
         if (!isEnabled()) return;
+        if (numFingers == 1 && finger1.secondTap && !finger1.secondTapPressed) {
+            // 第二下按住待命：容差内保持指针不动，保证双击落点一致；超过容差才按拖动开始处理
+            if (TapGestureRules.withinTapSlop(finger1.travelDistance())) return;
+            cancelDoubleTapDecision();
+            finger1.slopExceeded = true;
+            finger1.secondTapDrag = true;
+            deliverSecondTapPress(finger1, true);
+            if (!moveCursorToTouchpoint) {
+                int dx = scaleDelta(finger1.x - finger1.startX);
+                int dy = scaleDelta(finger1.y - finger1.startY);
+                finger1.lastX = finger1.x;
+                finger1.lastY = finger1.y;
+                injectPointerDelta(dx, dy);
+            }
+            return;
+        }
         boolean skipPointerMove = false;
 
         Finger finger2 = numFingers == 2 ? findSecondFinger(finger1) : null;
@@ -372,14 +500,22 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
                 xServer.injectPointerMove(finger1.x, finger1.y);
             }
             else {
-                int dx = finger1.deltaX();
-                int dy = finger1.deltaY();
-
-                WinHandler winHandler = xServer.getWinHandler();
-                if (xServer.isRelativeMouseMovement()) {
-                    winHandler.mouseEvent(MouseEventFlags.MOVE, dx, dy, 0);
+                int dx;
+                int dy;
+                if (numFingers == 1 && !finger1.slopExceeded) {
+                    // 轻点容差内不移动指针，避免轻点抖动让连续两次落点漂移
+                    if (TapGestureRules.withinTapSlop(finger1.travelDistance())) return;
+                    finger1.slopExceeded = true;
+                    dx = scaleDelta(finger1.x - finger1.startX);
+                    dy = scaleDelta(finger1.y - finger1.startY);
+                    finger1.lastX = finger1.x;
+                    finger1.lastY = finger1.y;
                 }
-                else xServer.injectPointerMoveDelta(dx, dy);
+                else {
+                    dx = finger1.deltaX();
+                    dy = finger1.deltaY();
+                }
+                injectPointerDelta(dx, dy);
             }
         }
     }
@@ -425,10 +561,15 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
 
     private void releasePointerButtonLeft(final Finger finger) {
         if (isEnabled() && pointerButtonLeftEnabled && finger == fingerPointerButtonLeft && xServer.pointer.isButtonPressed(Pointer.Button.BUTTON_LEFT)) {
-            postDelayed(() -> {
-                xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
-                fingerPointerButtonLeft = null;
-            }, 30);
+            if (pendingLeftReleaseRunnable != null) removeCallbacks(pendingLeftReleaseRunnable);
+            pendingLeftReleaseRunnable = () -> {
+                pendingLeftReleaseRunnable = null;
+                if (finger == fingerPointerButtonLeft) {
+                    xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
+                    fingerPointerButtonLeft = null;
+                }
+            };
+            postDelayed(pendingLeftReleaseRunnable, InputTokens.LEFT_RELEASE_DELAY_MILLIS);
         }
     }
 

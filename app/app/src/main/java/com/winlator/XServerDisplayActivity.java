@@ -820,8 +820,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             @Override
             public void onDoubleTap(int virtualX, int virtualY) {
+                // 双击交给 Wine 处理（标题栏最大化/还原、打开图标等），这里只收起展开的功能行
                 if (edgeControlBar != null) edgeControlBar.collapse();
-                imeController.show();
             }
         });
         setupImeInsets(rootView);
